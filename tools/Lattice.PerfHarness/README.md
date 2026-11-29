@@ -160,6 +160,58 @@ Real `startup` measurements belong exclusively to the startup PID;
 Overlapping runs or reuse of the same PID fail result assembly. Do not compare
 v1 single-process numbers directly to v2 numbers.
 
+## Native AOT measurement limits (AOT 测量限制)
+
+Windows verification on 2026-11-29: SDK 10.0.404 / runtime and ILCompiler 10.0.15,
+win-x64 Windows 10.0.26300, Visual Studio 18 Community C++ toolchain installed,
+dotnet-counters/dotnet-trace 10.0.750501. A temporary `net10.0` console project
+outside the repository used `PublishAot=true`, an owned/open stdin for
+`Console.ReadLine()`, and a custom `Lattice-AotProbe` EventSource emitting `Tick`
+every 250 ms. Every executable printed `dynamicCode=False`. No product AOT,
+trimming, EventSourceSupport or runtime settings were changed by this experiment.
+
+| Probe publish properties | counters attach | trace launching apphost |
+| --- | --- | --- |
+| Default `PublishAot=true` | No data/output within the 20 s bound; attempt terminated | Exit 2 after 10.35 s: target failed to connect to diagnostics port / TimeoutException |
+| Plus `EventSourceSupport=true` | Exit 0; all seven required counters, three samples each | Exit 0; decoded 13 `Lattice-AotProbe/Tick` events in 3 s |
+| Plus `EventSourceSupport=true;EnableEventPipe=true` | Exit 0; all seven required counters, three samples each | Exit 0; decoded 13 Tick events in 3 s |
+
+Commands (replace `<probe>`/`<out>` with isolated temporary paths; each collection
+has its own output file, and tools are run from this repo to use the pinned manifest):
+
+```sh
+dotnet publish <probe>/AotProbe.csproj -c Release -r win-x64 -o <probe>/default
+dotnet publish <probe>/AotProbe.csproj -c Release -r win-x64 -p:EventSourceSupport=true -o <probe>/eventsource
+dotnet publish <probe>/AotProbe.csproj -c Release -r win-x64 -p:EventSourceSupport=true -p:EnableEventPipe=true -o <probe>/eventpipe
+# Start each variant directly, keep stdin open, then use its actual PID:
+dotnet dotnet-counters collect --process-id <pid> --counters 'EventCounters\System.Runtime[gc-heap-size,working-set,alloc-rate,gen-0-gc-count,gen-1-gc-count,gen-2-gc-count,cpu-usage]' --refresh-interval 1 --format json --duration 00:00:00:03 --output <out>/counters.json
+# Independently launch the same variant under trace:
+dotnet dotnet-trace collect --providers Lattice-AotProbe:0xffffffffffffffff:4 --rundown false --duration 00:00:00:03 --show-child-io --output <out>/probe.nettrace -- <probe>/<variant>/AotProbe.exe
+```
+
+The installed `Microsoft.NETCore.Native.Windows.targets` lines 32–33 select
+`eventpipe-enabled` from **EventSourceSupport**; the compiler targets contain no
+`EnableEventPipe` reference. Adding that latter property produced a byte-identical
+executable (SHA-256 `eb333cb4b8a2f17520ec0ecdb08f2d0226c829160a409e5efb1a827d8b0f33b8`),
+so it was not an additional effective switch. This matches Microsoft's
+[Native AOT diagnostics documentation](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/diagnostics):
+EventPipe is optional and enabled through EventSourceSupport.
+
+The default probe cannot use this harness's diagnostics protocol on this Windows
+configuration; **Native AOT with EventSourceSupport can**, including actual custom
+events and the required counters. This does not establish Avalonia/dependency AOT
+compatibility, macOS/Linux behavior, or equal memory cost between diagnostics-enabled
+and default AOT binaries. Record the effective property on any later measured AOT
+artifact; enabling diagnostics changes that artifact and its footprint.
+
+For default AOT or any target without diagnostic IPC, the future fallback is a
+separate direct run sampling working set/private bytes with `Process`, without
+counters. Startup milestones would need process-internal timestamped file/stdout
+records instead of EventPipe, joined to OS process creation time. This round only
+documents that fallback; it does not implement it or invent missing GC/allocation
+metrics. Full commands, stdout/stderr, hashes and decoded events from this local
+experiment are retained in `artifacts/round2-aot*` (ignored evidence, not test fixtures).
+
 An instrumented phase 0 acceptance run validates the harness. It is **not** the
 issue's `origin/main` before-baseline. Establish that baseline from the base tree,
 record its commit and artifact hash, and use this same protocol for later comparisons.
