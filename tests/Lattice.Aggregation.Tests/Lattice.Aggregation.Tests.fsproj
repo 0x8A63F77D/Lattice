@@ -6,6 +6,7 @@
     <OtherFlags>--warnaserror</OtherFlags>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="LabelBandTests.fs" />
     <Compile Include="ReconcileTests.fs" />
     <Compile Include="ViewSliceTests.fs" />
     <Compile Include="RailLayoutTests.fs" />

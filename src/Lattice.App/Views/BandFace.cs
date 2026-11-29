@@ -1,11 +1,83 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
+using System.Text;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
+using Lattice.App.Aggregation;
+using Lattice.App.Localization;
+using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using SkiaSharp;
 
 namespace Lattice.App.Views;
+
+/// <summary>UI-thread-only resolution of the fixed metric face, independent of live label text.</summary>
+internal static class BandFace
+{
+    private static readonly Dictionary<(BandLabelRole, Typeface, double, string, string),
+        FSharpResult<LabelBand.FaceMetrics, string>> Cache = new();
+
+    // Pure expansion: aliases and embedded font keys are names of legitimate stack members.
+    internal static string[] ExpandFamilies(IEnumerable<string> names, IEnumerable<string> defaults) =>
+        names.SelectMany(name => name == "$Default" ? defaults : new[] { name })
+            .Select(name => name.Contains('#') ? name[(name.LastIndexOf('#') + 1)..] : name)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    internal static FSharpResult<LabelBand.FaceMetrics, string> Resolve(BandLabelRole role, Typeface typeface, double size)
+    {
+        var key = (role, typeface, size, CultureInfo.CurrentUICulture.Name, CultureInfo.CurrentCulture.Name);
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+        var result = ResolveUncached(role, typeface, size);
+        Cache.Add(key, result);
+        return result;
+    }
+
+    private static FSharpResult<LabelBand.FaceMetrics, string> ResolveUncached(
+        BandLabelRole role, Typeface typeface, double size)
+    {
+        static FSharpResult<LabelBand.FaceMetrics, string> Error(string message) =>
+            FSharpResult<LabelBand.FaceMetrics, string>.NewError(message);
+
+        var labelClass = BandLabelRoles.ToClass(role);
+        if (labelClass is null) return Error("BandLabel Role is Undeclared");
+        if (!(size > 0) || !double.IsFinite(size)) return Error("Font size must be positive and finite");
+
+        try
+        {
+            var primary = typeface.GlyphTypeface;
+            var allowed = ExpandFamilies(typeface.FontFamily.FamilyNames,
+                FontManager.Current.DefaultFontFamily.FamilyNames);
+            if (!allowed.Contains(primary.FamilyName, StringComparer.OrdinalIgnoreCase))
+                return Error($"Font stack {typeface.FontFamily} substituted by {primary.FamilyName}");
+
+            using var reference = new TextLayout(Strings.TaskStateRunning, typeface, size, Brushes.Black);
+            var runs = reference.TextLines.SelectMany(line => line.TextRuns).OfType<ShapedTextRun>()
+                .Select(run => new LabelBand.ShapedRun<GlyphTypeface>(run.ShapedBuffer.GlyphTypeface,
+                    CarriesScript(run.Text.Span))).ToArray();
+            var face = LabelBand.selectFace(labelClass, primary, ListModule.OfArray(runs));
+            var read = FaceMetricsSource.Read(face, size);
+            if (read.IsError) return Error(read.ErrorValue);
+            var m = read.ResultValue;
+            var metrics = LabelBand.metrics(m.Ascent, m.Descent, m.CapHeight);
+            return metrics.IsOk ? FSharpResult<LabelBand.FaceMetrics, string>.NewOk(metrics.ResultValue)
+                : Error($"Invalid metrics of {m.Family}: {metrics.ErrorValue}");
+        }
+        catch (InvalidOperationException e) { return Error(e.Message); }
+        catch (ArgumentException e) { return Error(e.Message); }
+    }
+
+    private static bool CarriesScript(ReadOnlySpan<char> text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
+                or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter)
+                return true;
+        return false;
+    }
+}
 
 /// <summary>
 /// One <c>SKFontMetrics</c> read, in Skia's own signs (Ascent &lt;= 0, Descent &gt;= 0) and in DIPs at the
