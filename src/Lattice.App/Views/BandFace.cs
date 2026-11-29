@@ -11,9 +11,11 @@ namespace Lattice.App.Views;
 /// One <c>SKFontMetrics</c> read, in Skia's own signs (Ascent &lt;= 0, Descent &gt;= 0) and in DIPs at the
 /// size it was read at. <see cref="Family"/> is the family name of the Skia typeface that was
 /// actually read, so a caller can compare it with the family it asked for and refuse a silent
-/// substitution. Feed the three numbers to <c>LabelBand.metrics</c>, which takes the magnitudes.
+/// substitution. Feed the three band numbers to <c>LabelBand.metrics</c>, which takes the magnitudes.
+/// Gap is included for the diagnostic manifest only; the band geometry excludes it.
 /// </summary>
-internal readonly record struct SkiaFaceMetrics(string Family, double Ascent, double Descent, double CapHeight);
+internal readonly record struct SkiaFaceMetrics(string Family, double Ascent, double Descent, double CapHeight,
+    double Gap);
 
 /// <summary>
 /// The production metrics adapter of the alignment contract (RULING #206; plan section 2.4, F4/F5, D7).
@@ -75,6 +77,6 @@ internal static class FaceMetricsSource
         };
         font.GetFontMetrics(out var m);
         return FSharpResult<SkiaFaceMetrics, string>.NewOk(
-            new SkiaFaceMetrics(typeface.FamilyName, m.Ascent, m.Descent, m.CapHeight));
+            new SkiaFaceMetrics(typeface.FamilyName, m.Ascent, m.Descent, m.CapHeight, m.Leading));
     }
 }
