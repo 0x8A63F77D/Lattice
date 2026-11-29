@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media;
@@ -40,12 +41,23 @@ internal static class Program
         string manifest = ReadoutFormat.Manifest(family.ToString(), face.FamilyName,
             SKTypeface.Default.FamilyName, rows);
         Console.Write(manifest);
+
+        // Explicit embedded Inter is a probe stack only; the runtime default stays unpinned.
+        var inter = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
+        if (new Typeface(inter).GlyphTypeface.FamilyName != "Inter")
+            throw new InvalidOperationException("The explicit Inter probe stack did not resolve to Inter.");
+        var cjkRows = new[] { inter, family }.SelectMany(primary =>
+            new[] { "en-US", "zh-CN" }.SelectMany(culture =>
+                CjkReadout.Read(primary, CultureInfo.GetCultureInfo(culture)))).ToArray();
+        string cjkManifest = CjkReadout.Manifest(cjkRows);
+        Console.Write(cjkManifest);
         string? directory = Environment.GetEnvironmentVariable("LATTICE_FONT_MANIFEST_DIR");
         if (!string.IsNullOrWhiteSpace(directory))
         {
             Directory.CreateDirectory(directory);
             string os = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
             File.WriteAllText(Path.Combine(directory, $"{os}.default.tsv"), manifest);
+            File.WriteAllText(Path.Combine(directory, $"{os}.cjk.tsv"), cjkManifest);
         }
 
         string? errorMessage = ReadoutFormat.CheckExpected(face.FamilyName, expected, OperatingSystem.IsMacOS());

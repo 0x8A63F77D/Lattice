@@ -9,7 +9,9 @@
   <ItemGroup>
     <PackageReference Include="Avalonia.Headless" Version="12.1.1" />
     <PackageReference Include="Avalonia.Skia" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
     <ProjectReference Include="../../src/Lattice.App/Lattice.App.csproj" />
+    <ProjectReference Include="../../tests/Lattice.TestSupport/Lattice.TestSupport.csproj" />
     <InternalsVisibleTo Include="Lattice.VisualTests" />
   </ItemGroup>
 </Project>
