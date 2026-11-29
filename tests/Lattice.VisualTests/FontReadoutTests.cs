@@ -90,15 +90,25 @@ public class FontReadoutTests
     [InlineData(11)]
     [InlineData(12)]
     [InlineData(13)]
-    public void Adapter_exposes_the_gap_from_the_same_metrics_read(double size)
+    public void Adapter_exposes_a_nonzero_gap_from_an_exact_named_probe(double size)
     {
-        foreach (string family in InkAlignment.FamilyNames.Concat(["Liberation Sans"]))
+        // Required faces (including gap) use RegisteredFontTests' single requirement policy.
+        // The system UI alias is census-only: System Font and its .SF NS stream are different
+        // names on macOS. Never route that alias through an exact-family agreement assertion.
+        // These explicit named probes also catch a reader that always returns a zero gap.
+        int probes = 0;
+        foreach (string family in new[] { "Arial", "Liberation Sans" })
         {
             if (InkAlignment.Resolve(family) is not { } resolved) continue;
             Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(resolved), out var face));
+            Assert.Equal(family, face.FamilyName);
             var actual = FaceMetricsSource.Read(face, size);
             Assert.True(actual.IsOk);
-            Assert.Equal(FaceMetricsOracle.Read(face, size).Gap, actual.ResultValue.Gap, 1e-6);
+            var expected = FaceMetricsOracle.Read(face, size);
+            Assert.True(expected.Gap > 0, $"{family} {size}px must exercise a nonzero gap.");
+            Assert.Equal(expected.Gap, actual.ResultValue.Gap, 1e-6);
+            probes++;
         }
+        Assert.SkipWhen(probes == 0, "Neither exact-named nonzero-gap probe is present.");
     }
 }

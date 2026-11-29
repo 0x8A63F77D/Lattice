@@ -133,6 +133,7 @@ public class RegisteredFontTests(ITestOutputHelper output)
             Assert.Equal(face.FamilyName, actual.Family);
             AssertMetric(family, size, "A", Math.Abs(expected.Ascent), Math.Abs(actual.Ascent));
             AssertMetric(family, size, "D", Math.Abs(expected.Descent), Math.Abs(actual.Descent));
+            AssertMetric(family, size, "gap", expected.Gap, actual.Gap);
             AssertMetric(family, size, "C", expected.CapHeight, actual.CapHeight);
         }
     }

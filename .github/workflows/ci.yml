@@ -12,11 +12,17 @@ concurrency:
 
 jobs:
   build-test:
-    name: build-test
+    name: build-test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            runtimeFont: DejaVu Sans
+          - os: windows-latest
+            runtimeFont: Segoe UI
+          - os: macos-latest
+            runtimeFont: Helvetica
     runs-on: ${{ matrix.os }}
     env:
       LATTICE_FONT_MANIFEST_DIR: ${{ github.workspace }}/artifacts/font-manifests
@@ -41,7 +47,7 @@ jobs:
       - run: dotnet test Lattice.sln -c Release --no-build
       - name: Read unpinned runtime default
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: dotnet run --project tools/Lattice.FontReadout -c Release --no-build
+        run: dotnet run --project tools/Lattice.FontReadout -c Release --no-build -- --expect "${{ matrix.runtimeFont }}"
       - name: Upload font manifests
         if: always()
         uses: actions/upload-artifact@v4

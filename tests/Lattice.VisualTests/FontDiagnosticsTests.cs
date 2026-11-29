@@ -207,6 +207,21 @@ public class FontDiagnosticsTests
         }
     }
 
+    [AvaloniaFact]
+    public void Required_face_gap_disagreement_fails_the_registered_metrics_gate()
+    {
+        var face = Inter(FontWeight.Normal);
+        var faces = new Dictionary<string, GlyphTypeface?> { ["Inter"] = face };
+        RegisteredFont[] registrations =
+            [new("Inter", FontRole.LatinPinned, [OSPlatform.Windows], "required fixture")];
+
+        var error = Assert.Throws<Xunit.Sdk.TrueException>(() =>
+            RegisteredFontTests.AssertRequiredMetrics(faces, registrations, OSPlatform.Windows, 12,
+                (requested, size) => FaceMetricsOracle.Read(requested, size) with { Gap = 1 }));
+
+        Assert.Contains("Inter 12px gap:", error.Message);
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
