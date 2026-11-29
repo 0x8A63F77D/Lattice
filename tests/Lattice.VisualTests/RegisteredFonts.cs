@@ -14,6 +14,9 @@ internal static class RegisteredFonts
         new("Inter", FontRole.LatinPinned, [OSPlatform.Windows, OSPlatform.Linux, OSPlatform.OSX],
             "embedded (Avalonia.Fonts.Inter, harness default)"),
         new("Helvetica", FontRole.LatinRuntime, [OSPlatform.OSX], "system"),
+        // Unpinned main CI readouts, run 46262557964 (2026-11-29); plan D3.
+        new("Segoe UI", FontRole.LatinRuntime, [OSPlatform.Windows], "system (Windows runtime default)"),
+        new("DejaVu Sans", FontRole.LatinRuntime, [OSPlatform.Linux], "system (Ubuntu runtime default)"),
         new("PingFang SC", FontRole.Cjk, [OSPlatform.OSX], "system (PingFang.ttc member)"),
         new("Microsoft YaHei", FontRole.Cjk, [OSPlatform.Windows], "system (msyh.ttc member)"),
         new("Microsoft YaHei UI", FontRole.Cjk, [OSPlatform.Windows], "system (msyh.ttc member), distinct face"),
