@@ -3,16 +3,20 @@ using SkiaSharp;
 
 namespace Lattice.VisualTests;
 
-internal readonly record struct OracleFaceMetrics(double Ascent, double Descent, double Gap, double CapHeight);
+internal readonly record struct OracleFaceMetrics(double Ascent, double Descent, double Gap, double CapHeight,
+    string Source = "stream");
 
 /// <summary>
 /// Public-API-only, independent reader for the alignment gate (plan section 4.1).
 /// A stream is a whole font file, so locate the exact collection member before reading metrics.
+/// If Skia cannot load any member, resolve the same exact face through its public font manager.
 /// </summary>
 internal static class FaceMetricsOracle
 {
     /// <summary>The caller owns the returned typeface. No production adapter or reflection is used.</summary>
-    internal static SKTypeface OpenTypeface(GlyphTypeface face)
+    internal static SKTypeface OpenTypeface(GlyphTypeface face) => OpenTypeface(face, out _);
+
+    private static SKTypeface OpenTypeface(GlyphTypeface face, out string source)
     {
         if (!face.PlatformTypeface.TryGetStream(out var stream))
             throw new InvalidOperationException($"No font stream for {face.FamilyName}.");
@@ -20,13 +24,15 @@ internal static class FaceMetricsOracle
         using var copy = new MemoryStream();
         using (stream) stream.CopyTo(copy);
         using var data = SKData.CreateCopy(copy.ToArray());
-        return OpenTypeface(face, data, () => FontManager.Current.SystemFonts.Select(family => family.Name));
+        return OpenTypeface(face, data, () => FontManager.Current.SystemFonts.Select(family => family.Name), out source);
     }
 
-    // Stream and system-name seams let the diagnostic failure path run on every CI host.
+    // Stream, system-name and resolver seams exercise OS-specific failure paths on every CI host.
     internal static SKTypeface OpenTypeface(GlyphTypeface face, SKData data,
-        Func<IEnumerable<string>> systemFamilies)
+        Func<IEnumerable<string>> systemFamilies, out string source,
+        Func<string, SKFontStyle, SKTypeface?>? resolveSystemFace = null)
     {
+        source = "stream";
 #pragma warning disable CS8524 // All named styles are covered; unnamed enum values must fail.
         var slant = face.Style switch
         {
@@ -59,6 +65,29 @@ internal static class FaceMetricsOracle
                 else candidate.Dispose();
             }
 
+            // Some macOS system streams cannot be reopened by Skia. Do not use this fallback
+            // for a loadable stream with an inexact or ambiguous member: that remains a failure.
+            if (members.Count == 0)
+            {
+                using var style = new SKFontStyle((int)face.Weight, (int)face.Stretch, slant);
+                var candidate = (resolveSystemFace ?? ResolveSystemFace)(face.FamilyName, style);
+                if (candidate is not null)
+                {
+                    members.Add($"SKFontManager: family={candidate.FamilyName}; weight={candidate.FontWeight}; " +
+                        $"width={candidate.FontWidth}; slant={candidate.FontSlant}");
+                    if (candidate.FamilyName == face.FamilyName
+                        && candidate.FontWeight == (int)face.Weight
+                        && candidate.FontWidth == (int)face.Stretch
+                        && candidate.FontSlant == slant)
+                    {
+                        source = "SKFontManager";
+                        return candidate;
+                    }
+                    candidate.Dispose();
+                }
+                else members.Add("SKFontManager: no face");
+            }
+
             if (matches != 1)
                 throw new InvalidOperationException(
                     $"Expected exactly one stream member for {face.FamilyName} " +
@@ -76,6 +105,9 @@ internal static class FaceMetricsOracle
         }
     }
 
+    private static SKTypeface? ResolveSystemFace(string family, SKFontStyle style) =>
+        SKFontManager.Default.MatchFamily(family, style);
+
     internal static string DescribeSystemFamilies(string family) =>
         DescribeSystemFamilies(family, FontManager.Current.SystemFonts.Select(font => font.Name));
 
@@ -89,7 +121,7 @@ internal static class FaceMetricsOracle
 
     internal static OracleFaceMetrics Read(GlyphTypeface face, double size)
     {
-        using var typeface = OpenTypeface(face);
+        using var typeface = OpenTypeface(face, out var source);
         using var font = new SKFont(typeface, (float)size)
         {
             Hinting = SKFontHinting.None,
@@ -97,6 +129,6 @@ internal static class FaceMetricsOracle
             LinearMetrics = true,
         };
         font.GetFontMetrics(out var metrics);
-        return new(metrics.Ascent, metrics.Descent, metrics.Leading, metrics.CapHeight);
+        return new(metrics.Ascent, metrics.Descent, metrics.Leading, metrics.CapHeight, source);
     }
 }

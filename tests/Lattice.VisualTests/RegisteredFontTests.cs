@@ -64,7 +64,7 @@ public class RegisteredFontTests(ITestOutputHelper output)
                     {
                         var metrics = readMetrics(face, size);
                         lines.Add(string.Create(CultureInfo.InvariantCulture,
-                            $"{family}\t{size}\t{Math.Abs(metrics.Ascent):R}\t{Math.Abs(metrics.Descent):R}\t{metrics.Gap:R}\t{metrics.CapHeight:R}\tPRESENT\t{role}\t{requiredOn}\t{source}\t-"));
+                            $"{family}\t{size}\t{Math.Abs(metrics.Ascent):R}\t{Math.Abs(metrics.Descent):R}\t{metrics.Gap:R}\t{metrics.CapHeight:R}\tPRESENT\t{role}\t{requiredOn}\t{source} (oracle: {metrics.Source})\t-"));
                     }
                 }
                 catch (InvalidOperationException error)
