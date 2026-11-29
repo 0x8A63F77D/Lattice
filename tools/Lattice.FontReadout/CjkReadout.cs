@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Utilities;
@@ -12,6 +14,35 @@ internal sealed record CjkFallbackRow(string Primary, string Culture, string Res
 internal static class CjkReadout
 {
     internal static CjkFallbackRow[] Read(FontFamily primary, CultureInfo culture)
+    {
+        // Each (primary, culture) probe owns a process: Avalonia's loaded-family cache
+        // can otherwise return an earlier culture's Han face before asking the platform.
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        start.ArgumentList.Add(typeof(CjkReadout).Assembly.Location);
+        start.ArgumentList.Add("--cjk-probe");
+        start.ArgumentList.Add(primary.ToString());
+        start.ArgumentList.Add(culture.Name);
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Cannot start the isolated CJK font probe.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        string json = output.GetAwaiter().GetResult();
+        string diagnostic = error.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"CJK font probe exited {process.ExitCode}: {diagnostic}");
+        return JsonSerializer.Deserialize<CjkFallbackRow[]>(json)
+            ?? throw new InvalidOperationException("CJK font probe returned no rows.");
+    }
+
+    // Only the one-probe worker uses this path; never reuse its font manager for another culture.
+    internal static CjkFallbackRow[] ReadInProcess(FontFamily primary, CultureInfo culture)
     {
         var typeface = new Typeface(primary);
         var properties = new GenericTextRunProperties(typeface, 12, cultureInfo: culture);

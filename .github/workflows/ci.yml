@@ -19,7 +19,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      LATTICE_FONT_MANIFEST_DIR: artifacts/font-manifests
+      LATTICE_FONT_MANIFEST_DIR: ${{ github.workspace }}/artifacts/font-manifests
     steps:
       - uses: actions/checkout@v5
         with:

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media;
@@ -12,8 +13,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        bool cjkProbe = args is ["--cjk-probe", _, _];
         string? expected;
-        try { expected = ReadoutFormat.ParseExpected(args); }
+        try { expected = cjkProbe ? null : ReadoutFormat.ParseExpected(args); }
         catch (ArgumentException error)
         {
             Console.Error.WriteLine(error.Message);
@@ -25,6 +27,13 @@ internal static class Program
             .UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .SetupWithoutStarting();
+
+        if (cjkProbe)
+        {
+            Console.Write(JsonSerializer.Serialize(CjkReadout.ReadInProcess(
+                new FontFamily(args[1]), CultureInfo.GetCultureInfo(args[2]))));
+            return 0;
+        }
 
         var family = FontManager.Current.DefaultFontFamily;
         if (!FontManager.Current.TryGetGlyphTypeface(new Typeface(family), out var face))

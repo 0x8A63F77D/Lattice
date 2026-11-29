@@ -3,6 +3,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Lattice.FontReadout;
 using Lattice.Tests;
+using SkiaSharp;
 using Xunit;
 
 namespace Lattice.VisualTests;
@@ -35,22 +36,45 @@ public class CjkReadoutTests
     [InlineData("$Default", "zh-CN")]
     public void Readout_reports_shaped_fallback_and_its_actual_glyph_coverage(string primary, string cultureName)
     {
-        var family = new FontFamily(primary);
+        var family = ProbeFamily(primary);
         var culture = CultureInfo.GetCultureInfo(cultureName);
+        AssertReadout(family, culture);
+    }
+
+    [AvaloniaFact]
+    public void Readout_keeps_each_primary_and_culture_probe_independent()
+    {
+        // Mirror the tool's sequence, then reverse it: no earlier probe may select a later face.
+        // $Default is resolved by the unpinned worker, not this visual host's fonts:Inter alias.
+        foreach (var primary in new[] { ProbeFamily("Inter"), ProbeFamily("$Default") })
+        foreach (string culture in new[] { "en-US", "zh-CN", "zh-CN", "en-US" })
+            AssertReadout(primary, CultureInfo.GetCultureInfo(culture));
+    }
+
+    private static FontFamily ProbeFamily(string primary) => primary == "Inter"
+        ? new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter") : new FontFamily(primary);
+
+    private static void AssertReadout(FontFamily family, CultureInfo culture)
+    {
         var rows = CjkReadout.Read(family, culture);
         Assert.NotEmpty(rows);
-        // Independent lookup path: the readout shapes text; this asks the font manager per ideograph.
+        // Go straight to the platform: Avalonia's loaded-family cache must not supply the oracle
+        // after the readout has populated that cache with a potentially wrong-culture fallback.
+        // The worker's $Default is Skia's runtime default; the visual host pins its own to Inter.
+        // This also preserves the right missing-glyph result on a host without any Han fallback.
+        string primaryFamily = family.Name == "$Default" ? SKTypeface.Default.FamilyName
+            : new Typeface(family).GlyphTypeface.FamilyName;
         var expectedFamilies = HanCoverage.ReferenceText.EnumerateRunes().Select(rune =>
         {
-            return FontManager.Current.TryMatchCharacter(rune.Value, FontStyle.Normal, FontWeight.Normal,
-                FontStretch.Normal, family, culture, out var match) ? match.GlyphTypeface.FamilyName
-                : new Typeface(family).GlyphTypeface.FamilyName;
+            using var match = SKFontManager.Default.MatchCharacter(primaryFamily, SKFontStyle.Normal,
+                [culture.Name], rune.Value);
+            return match?.FamilyName ?? primaryFamily;
         }).Distinct().Order().ToArray();
         Assert.Equal(expectedFamilies, rows.Select(row => row.ResolvedFamily).Distinct().Order().ToArray());
         foreach (var row in rows)
         {
-            Assert.Equal(primary, row.Primary);
-            Assert.Equal(cultureName, row.Culture);
+            Assert.Equal(family.Name, row.Primary);
+            Assert.Equal(culture.Name, row.Culture);
             var face = new Typeface(row.ResolvedFamily).GlyphTypeface;
             var expectedMissing = HanCoverage.ReferenceText.EnumerateRunes()
                 .Where(rune => face.CharacterToGlyphMap.GetGlyph(rune.Value) == 0).Select(rune => rune.ToString()).ToArray();

@@ -71,11 +71,13 @@ public class FaceMetricsSourceTests
     }
 
     [AvaloniaFact]
-    public void Read_is_unhinted_where_hinting_moves_cap_height()
+    public void Read_is_unhinted_on_Ubuntu_where_hinting_moves_cap_height()
     {
-        // F5: DejaVu Sans 12 px cap 9.000 hinted vs 8.750 unhinted.
+        // F5's Ubuntu CI expectation: DejaVu Sans 12 px cap 9.000 hinted vs 8.750 unhinted.
+        // Inter is hinting-insensitive; another OS or a missing face cannot verify this gate.
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Ubuntu-only DejaVu Sans hinting expectation.");
         var face = Present(HintingSensitiveFamilies[0]);
-        if (face is null) return; // not on this host; Inter is hinting-insensitive, see report
+        if (face is null) Assert.Skip("DejaVu Sans is absent; Ubuntu hinting expectation is unverified.");
         var got = Read(face, 12);
         using var typeface = FaceMetricsOracle.OpenTypeface(face);
         using var font = new SKFont(typeface, 12);
