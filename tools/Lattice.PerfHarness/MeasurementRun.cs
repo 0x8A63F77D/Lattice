@@ -1,0 +1,316 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Lattice.Core;
+using Lattice.FakeDaemon;
+using Microsoft.Win32;
+
+namespace Lattice.PerfHarness;
+
+internal sealed record RunOptions(string Executable, int Hosts, string Load, string Mode,
+    string OutputDirectory, int StartPort = 39300, double MessagesPerSecond = 2);
+
+internal sealed record MemorySample(double SecondsFromStart, long WorkingSetBytes, long PrivateBytes);
+
+internal static class MeasurementRun
+{
+    private const string Password = "lattice-perf";
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    public static async Task RunAsync(RunOptions options, CancellationToken ct)
+    {
+        string repo = FindRepository();
+        string output = options.OutputDirectory;
+        if (Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any())
+            throw new IOException("Use an empty output directory so measurements cannot overwrite evidence.");
+        Directory.CreateDirectory(output);
+        string configDirectory = Path.GetDirectoryName(LatticeConfig.DefaultPath)!;
+        string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(configDirectory))))[..16];
+        string tempRoot = Path.Combine(Path.GetTempPath(), "Lattice.PerfHarness-" + identity);
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(tempRoot);
+        else Directory.CreateDirectory(tempRoot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        // A held OS file handle releases automatically on kill, unlike a PID/boolean lock.
+        using var runLock = new FileStream(Path.Combine(tempRoot, "run.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        RefuseExistingLattice(options.Executable);
+        string backup = Path.Combine(tempRoot, "originals");
+        Console.WriteLine($"Recovery journal: {backup}");
+        ConfigIsolation.Recover(configDirectory, backup);
+        RefuseLoginRegistration();
+        using var isolation = ConfigIsolation.Begin(configDirectory, backup);
+        Process? app = null;
+        ToolProcess? trace = null;
+        ToolProcess? counters = null;
+        ToolProcess? daemon = null;
+        string stage = "preflight";
+        DateTimeOffset date = DateTimeOffset.UtcNow;
+        try
+        {
+            stage = "tool versions";
+            var versions = new Dictionary<string, string>
+            {
+                ["dotnet-counters"] = await CaptureAsync("dotnet", ["dotnet-counters", "--version"], repo, ct),
+                ["dotnet-trace"] = await CaptureAsync("dotnet", ["dotnet-trace", "--version"], repo, ct),
+                ["harness"] = typeof(MeasurementRun).Assembly.GetName().Version?.ToString() ?? "unknown",
+                ["traceEvent"] = typeof(Microsoft.Diagnostics.Tracing.EventPipeEventSource).Assembly.GetName().Version?.ToString() ?? "unknown",
+            };
+            stage = "fake daemon";
+            Workload workload = Workload.Create(options.Load);
+            string daemonAssembly = Path.Combine(AppContext.BaseDirectory, "Lattice.FakeDaemon.dll");
+            daemon = new ToolProcess("dotnet", [daemonAssembly, options.StartPort.ToString(CultureInfo.InvariantCulture),
+                options.Hosts.ToString(CultureInfo.InvariantCulture), options.Load, Password,
+                options.MessagesPerSecond.ToString(CultureInfo.InvariantCulture)], repo, Path.Combine(output, "daemon"));
+            await WaitForDaemonAsync(daemon, Path.Combine(output, "daemon.stdout.log"), ct);
+            stage = "write isolated configuration";
+            var hosts = Enumerable.Range(0, options.Hosts).Select(i => new HostConfig(
+                Guid.NewGuid(), $"Perf host {i + 1:D2}", "127.0.0.1", options.StartPort + i, Password)).ToArray();
+            new LatticeConfig(5, hosts).Save(LatticeConfig.DefaultPath);
+            File.Delete(Path.Combine(configDirectory, "ui-state.json"));
+            // Close the race between the initial refusal and product launch as far as
+            // possible without changing the app's existing single-instance mechanism.
+            RefuseExistingLattice(options.Executable);
+            stage = "launch under startup trace";
+            string tracePath = Path.Combine(output, "startup.nettrace");
+            // Let the collector stop its EventPipe session before the target is killed:
+            // hard-killing first can leave a nettrace without its final stream block.
+            string traceDuration = options.Mode == "screening" ? "00:00:03:00" : "00:01:01:00";
+            trace = new ToolProcess("dotnet", ["dotnet-trace", "collect", "--providers", "Lattice-Startup:0xffffffffffffffff:4",
+                "--rundown", "false", "--duration", traceDuration, "--show-child-io", "--output", tracePath, "--", options.Executable], repo, Path.Combine(output, "trace"));
+            app = await FindLaunchedAppAsync(options.Executable, trace.Process, ct);
+            DateTime processStart = app.StartTime.ToUniversalTime();
+            int processId = app.Id;
+            Console.WriteLine($"Lattice PID {processId}; settling for 30 seconds from process start.");
+            stage = "idle memory";
+            await DelayUntilAsync(processStart.AddSeconds(30), app, daemon.Process, ct);
+            MemorySample idle = Sample(app, processStart);
+            stage = "polling counters";
+            int seconds = options.Mode == "screening" ? 120 : 600;
+            string counterPath = Path.Combine(output, "counters.json");
+            counters = new ToolProcess("dotnet", ["dotnet-counters", "collect", "--process-id", processId.ToString(CultureInfo.InvariantCulture),
+                "--counters", "EventCounters\\System.Runtime[gc-heap-size,working-set,alloc-rate,gen-0-gc-count,gen-1-gc-count,gen-2-gc-count,cpu-usage]",
+                "--refresh-interval", "1", "--format", "json", "--duration", TimeSpan.FromSeconds(seconds).ToString("dd\\:hh\\:mm\\:ss", CultureInfo.InvariantCulture),
+                "--output", counterPath], repo, Path.Combine(output, "counters"));
+            DateTime pollingStart = DateTime.UtcNow;
+            TimeSpan cpuBefore = app.TotalProcessorTime;
+            var samples = new List<MemorySample> { idle };
+            while (!counters.Process.HasExited)
+            {
+                EnsureAlive(app, daemon.Process);
+                samples.Add(Sample(app, processStart));
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                if ((DateTime.UtcNow - pollingStart).TotalSeconds > seconds + 30)
+                    throw new TimeoutException("dotnet-counters did not finish its bounded collection.");
+            }
+            await counters.WaitAsync(ct);
+            if (counters.Process.ExitCode != 0) throw new IOException("dotnet-counters failed; see counters.stderr.log.");
+            double cpuSeconds = (app.TotalProcessorTime - cpuBefore).TotalSeconds;
+            double pollingWallSeconds = (DateTime.UtcNow - pollingStart).TotalSeconds;
+            MemorySample pollingEnd = Sample(app, processStart);
+            Dictionary<string, CounterSummary> counterSummaries = CounterResults.Read(await File.ReadAllTextAsync(counterPath, ct));
+            MemorySample? afterOneHour = null;
+            if (options.Mode == "full")
+            {
+                stage = "one-hour memory";
+                Console.WriteLine("Polling window complete; keeping the same process alive until one hour from process start.");
+                await DelayUntilAsync(processStart.AddHours(1), app, daemon.Process, ct);
+                afterOneHour = Sample(app, processStart);
+            }
+            stage = "startup event decode";
+            // The bounded collector finishes after the last memory sample, with a
+            // margin for counters attachment. Its normal stop flushes the stream.
+            using (var flush = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                flush.CancelAfter(TimeSpan.FromSeconds(90));
+                await trace.WaitAsync(flush.Token);
+            }
+            StartupMeasurements startup = StartupTrace.Read(tracePath, processId, processStart, options.Hosts);
+            await File.WriteAllTextAsync(Path.Combine(output, "process-samples.json"), JsonSerializer.Serialize(samples, JsonOptions), ct);
+            string hash;
+            using (FileStream stream = File.OpenRead(options.Executable))
+                hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
+            var result = new
+            {
+                schemaVersion = 1, dateUtc = date, os = RuntimeInformation.OSDescription,
+                architecture = RuntimeInformation.OSArchitecture.ToString(), runtime = RuntimeInformation.FrameworkDescription,
+                logicalProcessors = Environment.ProcessorCount, options.Hosts, options.Load, options.Mode,
+                options.MessagesPerSecond, pollingIntervalSeconds = 5, idleSettleSeconds = 30,
+                configuredPollingSeconds = seconds, observedPollingSeconds = pollingWallSeconds,
+                versions, executable = options.Executable, executableSha256 = hash,
+                artifactBytes = new FileInfo(options.Executable).Length,
+                publishDirectoryBytes = Directory.EnumerateFiles(Path.GetDirectoryName(options.Executable)!, "*", SearchOption.AllDirectories)
+                    .Sum(p => new FileInfo(p).Length),
+                getStateBytes = Encoding.UTF8.GetByteCount(workload.State), startup, idle, pollingEnd, afterOneHour,
+                processCpuSeconds = cpuSeconds,
+                processCpuPercentOfMachine = cpuSeconds / pollingWallSeconds / Environment.ProcessorCount * 100,
+                counters = counterSummaries,
+                rawFiles = new[] { "startup.nettrace", "counters.json", "process-samples.json" },
+                protocol = "OS process creation to first post-Opened animation callback / first nonempty reconciled Tasks rows; dotnet-trace launches with diagnostic startup suspension. Idle at 30 s; 1 s EventCounters; default visible Tasks page. Instrumented validation run, not an origin/main baseline.",
+            };
+            await File.WriteAllTextAsync(Path.Combine(output, "result.json"), JsonSerializer.Serialize(result, JsonOptions), ct);
+            Console.WriteLine($"Wrote {Path.Combine(output, "result.json")}");
+        }
+        catch (Exception ex)
+        {
+            await File.WriteAllTextAsync(Path.Combine(output, "failure.json"), JsonSerializer.Serialize(new
+            {
+                dateUtc = date, stage, error = ex.ToString(), options.Hosts, options.Load, options.Mode,
+            }, JsonOptions), CancellationToken.None);
+            throw;
+        }
+        finally
+        {
+            // Kill the target BEFORE restoration, including on cancellation or tool failure.
+            // Nested finally scopes guarantee all tools and the config journal are handled
+            // even if an earlier cleanup throws. The outer using restores the originals.
+            try
+            {
+                if (app is not null)
+                {
+                    if (!app.HasExited) app.Kill(entireProcessTree: true);
+                    await app.WaitForExitAsync(CancellationToken.None);
+                    app.Dispose();
+                }
+            }
+            finally
+            {
+                try { if (counters is not null) await counters.DisposeAsync(); }
+                finally
+                {
+                    try { if (trace is not null) await trace.DisposeAsync(); }
+                    finally { if (daemon is not null) await daemon.DisposeAsync(); }
+                }
+            }
+        }
+    }
+
+    private static MemorySample Sample(Process app, DateTime start)
+    {
+        app.Refresh();
+        return new((DateTime.UtcNow - start).TotalSeconds, app.WorkingSet64, app.PrivateMemorySize64);
+    }
+
+    private static void EnsureAlive(Process app, Process daemon)
+    {
+        if (app.HasExited) throw new IOException("Lattice exited before collection completed; see trace logs.");
+        if (daemon.HasExited) throw new IOException("FakeDaemon exited before collection completed; see daemon logs.");
+    }
+
+    private static async Task DelayUntilAsync(DateTime until, Process app, Process daemon, CancellationToken ct)
+    {
+        while (DateTime.UtcNow < until)
+        {
+            EnsureAlive(app, daemon);
+            await Task.Delay(TimeSpan.FromSeconds(Math.Clamp((until - DateTime.UtcNow).TotalSeconds, 0, 1)), ct);
+        }
+        EnsureAlive(app, daemon);
+    }
+
+    private static async Task WaitForDaemonAsync(ToolProcess daemon, string log, CancellationToken ct)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (daemon.Process.HasExited) throw new IOException("FakeDaemon failed to bind; see daemon logs.");
+            using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+            if ((await reader.ReadToEndAsync(ct)).Contains("READY", StringComparison.Ordinal)) return;
+            await Task.Delay(50, ct);
+        }
+        throw new TimeoutException("FakeDaemon did not report readiness.");
+    }
+
+    private static async Task<Process> FindLaunchedAppAsync(string executable, Process trace, CancellationToken ct)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+        string name = Path.GetFileNameWithoutExtension(executable);
+        while (DateTime.UtcNow < deadline)
+        {
+            foreach (Process candidate in Process.GetProcessesByName(name))
+            {
+                try
+                {
+                    if (!candidate.HasExited && string.Equals(candidate.MainModule?.FileName, executable,
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        return candidate;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                candidate.Dispose();
+            }
+            if (trace.HasExited) throw new IOException("dotnet-trace exited before Lattice appeared; see trace logs.");
+            await Task.Delay(20, ct);
+        }
+        throw new TimeoutException("Published executable did not appear as a process. Supply the native Lattice apphost, not a launcher script.");
+    }
+
+    private static void RefuseExistingLattice(string executable)
+    {
+        string target = Path.GetFileNameWithoutExtension(executable);
+        foreach (Process process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                if (string.Equals(process.ProcessName, "Lattice", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(process.ProcessName, target, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Lattice is already running (PID {process.Id}). Exit it, including its tray resident process, before measuring.");
+            }
+        }
+        // Also catch framework-hosted `dotnet Lattice.dll`, whose process name is
+        // dotnet. Probe the product's existing exclusive instance lock read-only.
+        string lockPath = Path.Combine(Path.GetDirectoryName(LatticeConfig.DefaultPath)!, "instance.lock");
+        if (File.Exists(lockPath))
+        {
+            try { using FileStream probe = new(lockPath, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (IOException ex)
+            {
+                throw new InvalidOperationException("Lattice's instance lock is held. Exit all Lattice instances before measuring.", ex);
+            }
+        }
+    }
+
+    private static void RefuseLoginRegistration()
+    {
+        // App.StartupPreference.SyncOnLaunch heals existing login entries to its running
+        // binary. Refuse such a launch so measurement cannot repoint a real installation.
+        bool registered;
+        if (OperatingSystem.IsWindows())
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            registered = key?.GetValue("Lattice") is not null;
+        }
+        else if (OperatingSystem.IsMacOS())
+            registered = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Library", "LaunchAgents", "io.github.0x8a63f77d.lattice.plist"));
+        else
+            registered = File.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"), "autostart", "lattice.desktop"));
+        if (registered) throw new InvalidOperationException("An existing Lattice start-at-login entry would be healed to the measurement binary. Use a separate OS test account or disable start-at-login before measuring.");
+    }
+
+    private static string FindRepository()
+    {
+        foreach (string start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
+            for (DirectoryInfo? dir = new(start); dir is not null; dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, ".config", "dotnet-tools.json"))) return dir.FullName;
+        throw new IOException("Cannot find .config/dotnet-tools.json. Run the harness from the repository.");
+    }
+
+    private static async Task<string> CaptureAsync(string executable, string[] arguments, string directory, CancellationToken ct)
+    {
+        var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false,
+            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string argument in arguments) info.ArgumentList.Add(argument);
+        using Process process = Process.Start(info) ?? throw new IOException($"Could not start {executable}.");
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderr = process.StandardError.ReadToEndAsync(ct);
+        try
+        {
+            await process.WaitForExitAsync(ct);
+            if (process.ExitCode != 0) throw new IOException($"Tool version query failed: {await stderr}. Run dotnet tool restore.");
+            return (await stdout).Trim();
+        }
+        finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+    }
+}
