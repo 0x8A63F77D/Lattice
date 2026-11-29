@@ -24,13 +24,22 @@ The harness runs one loopback FakeDaemon process with N consecutive listening po
 All hosts use the same load and a fixed measurement password. Each small/busy host
 has 200/2000 results and about 0.5/5 decimal MB of `get_state` XML. Projects,
 applications and versions scale at one set per 100 results; unique workunit/task
-names keep all references consistent. Synthetic workunit `command_line` metadata
-controls payload size. Shapes come from the protocol test fixtures. Results are
+names keep all references consistent. Each workunit has 12 input `file_ref`s;
+each app version has an executable and a library reference. Each reference has a
+short `file_name`/`open_name`, `copy_file`, and (for inputs) `optional`; only the
+executable has `main_program`. Counts control size, with no long text padding.
+These are synthetic file counts, not an observed fleet distribution. Shapes come
+from the protocol test fixtures and BOINC's emitter. Results are
 stable across polls; messages grow at the requested rate. This is a reproducible
 synthetic workload, not a claim about the distribution of a real BOINC fleet.
-The optional `command_line` element is emitted by BOINC's
-[`WORKUNIT::write`](https://github.com/BOINC/boinc/blob/master/client/client_types.cpp),
-including in GUI state replies; its contents here are explicitly synthetic.
+BOINC `get_state` does not contain `file_info`: see
+[`CLIENT_STATE::write_state_gui`, cs_statefile.cpp lines 952–1025](https://github.com/BOINC/boinc/blob/master/client/cs_statefile.cpp#L952-L1025).
+References are emitted by `APP_VERSION::write` and `WORKUNIT::write` through
+[`FILE_REF::write`, client_types.cpp lines 1134–1153](https://github.com/BOINC/boinc/blob/master/client/client_types.cpp#L1134-L1153)
+(source checked 2026-11-29). Measured small/busy state replies are 467,102/4,667,168
+UTF-8 bytes, 17,860/178,510 elements (excluding the reply wrapper), with maximum text
+length 34. Tests require 15,000/150,000 elements, below those measured counts, and
+text nodes no longer than 256 characters. Both sizes are within ±10% of 0.5/5 MB.
 
 Standalone daemon and manual real-client smoke:
 

@@ -8,10 +8,10 @@ public sealed record Workload(string State, string Results, string Projects)
 {
     public static Workload Create(string load)
     {
-        (int count, int target) = load switch
+        int count = load switch
         {
-            "small" => (200, 500_000),
-            "busy" => (2000, 5_000_000),
+            "small" => 200,
+            "busy" => 2000,
             _ => throw new ArgumentException("Load must be small or busy.", nameof(load)),
         };
         XElement template = XElement.Parse(Fixture("get_state")).Element("client_state")!;
@@ -34,6 +34,8 @@ public sealed record Workload(string State, string Results, string Projects)
             state.Add(app);
             var version = new XElement(template.Element("app_version")!);
             version.SetElementValue("app_name", appName);
+            version.Add(FileRef($"app_{group:D2}", "application", mainProgram: true),
+                FileRef($"lib_{group:D2}", "library"));
             state.Add(version);
             for (int item = 0; item < 100; item++)
             {
@@ -41,6 +43,8 @@ public sealed record Workload(string State, string Results, string Projects)
                 var workunit = new XElement(template.Element("workunit")!);
                 workunit.SetElementValue("name", name);
                 workunit.SetElementValue("app_name", appName);
+                for (int file = 0; file < 12; file++)
+                    workunit.Add(FileRef($"f{group:D2}_{item:D3}_{file:D2}", $"in{file:D2}", optional: true));
                 state.Add(workunit);
                 var result = new XElement(resultTemplate);
                 result.SetElementValue("name", name + "_0");
@@ -52,14 +56,15 @@ public sealed record Workload(string State, string Results, string Projects)
                 results.Add(new XElement(result));
             }
         }
-        // Real BOINC workunits may carry command_line metadata. Distribute synthetic ASCII
-        // metadata across workunits to control wire size without adding extra task rows.
-        int remaining = target - Encoding.UTF8.GetByteCount(Reply(state));
-        int padding = Math.Max(0, remaining / count - "<command_line></command_line>".Length);
-        foreach (XElement workunit in state.Elements("workunit"))
-            workunit.Add(new XElement("command_line", new string('x', padding)));
         return new(Reply(state), Reply(results), Reply(projects));
     }
+
+    // BOINC client/client_types.cpp FILE_REF::write, lines 1134-1153 (2026-11-29).
+    // cs_statefile.cpp::write_state_gui emits refs through versions/workunits, not file_info.
+    private static XElement FileRef(string name, string openName, bool mainProgram = false, bool optional = false) =>
+        new("file_ref", new XElement("file_name", name), new XElement("open_name", openName),
+            new XElement("copy_file"), mainProgram ? new XElement("main_program") : null,
+            optional ? new XElement("optional") : null);
 
     public static string Messages(int after, TimeSpan elapsed, double rate, DateTimeOffset epoch)
     {

@@ -49,6 +49,20 @@ public class FakeDaemonTests
         Workload data = Workload.Create(load);
         Assert.InRange(Encoding.UTF8.GetByteCount(data.State), bytes * 0.9, bytes * 1.1);
         XElement root = RpcReplyParser.Parse(data.State);
+        Assert.InRange(root.DescendantNodes().OfType<XText>().Max(text => text.Value.Length), 0, 256);
+        Assert.Empty(root.Descendants("command_line"));
+        Assert.Empty(root.Descendants("file_info"));
+        Assert.True(root.Descendants().Count() >= (load == "busy" ? 150_000 : 15_000));
+        Assert.All(root.Descendants("workunit"), wu => Assert.Equal(12, wu.Elements("file_ref").Count()));
+        Assert.All(root.Descendants("app_version"), av =>
+        {
+            Assert.Equal(2, av.Elements("file_ref").Count());
+            Assert.Single(av.Elements("file_ref").Where(r => r.Element("main_program") is not null));
+        });
+        XElement[] refs = root.Descendants("file_ref").ToArray();
+        Assert.Equal(refs.Length, refs.Select(r => (string)r.Element("file_name")!).Distinct().Count());
+        Assert.All(refs, r => Assert.All(r.Elements(), e =>
+            Assert.Contains(e.Name.LocalName, new[] { "file_name", "open_name", "main_program", "copy_file", "optional" })));
         CcState state = CcState.Parse(RpcReplyParser.RequireContainer(root, "client_state", "get_state"));
         Assert.Equal(count, state.Results.Count);
         Assert.Equal(count, state.Workunits.Count);
