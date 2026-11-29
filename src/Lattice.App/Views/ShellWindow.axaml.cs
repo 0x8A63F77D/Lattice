@@ -57,6 +57,13 @@ public partial class ShellWindow : Window
         DataContextChanged += (_, _) => AttachShell();
     }
 
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        if (StartupEvents.Log.IsEnabled())
+            RequestAnimationFrame(_ => StartupEvents.Log.ShellFirstFrame());
+    }
+
     // #11 code half. The shell requests TransparencyLevelHint="Mica, None", but Win10/macOS/Linux
     // and battery-saver mode DENY Mica and hand back a lower level; the old shell painted an opaque
     // brush over whatever came back, wasting a granted Mica. Branch on ActualTransparencyLevel (the
