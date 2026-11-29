@@ -1,0 +1,40 @@
+namespace Lattice.PerfHarness;
+
+public sealed record MeasurementProtocol(int WarmupSeconds, int PollingSeconds, int? MemoryAtSeconds)
+{
+    public const string Startup = "startup-v2: separate launch by dotnet-trace; only Lattice-Startup; stop at TasksGridFirstPopulated (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.";
+    public const string SteadyState = "steady-state-v2: fresh direct apphost launch; no startup trace/provider; Process memory/CPU sampling each second; 30 s polling warmup, not idle; dotnet-counters EventCounters/System.Runtime attachment adds unquantified overhead; visible Tasks page.";
+
+    public static MeasurementProtocol ForMode(string mode) => mode switch
+    {
+        "screening" => new(30, 120, null),
+        "full" => new(30, 600, 3600),
+        _ => throw new ArgumentException("Mode must be screening or full.", nameof(mode)),
+    };
+
+    public static string[] StartupArguments(string executable, string tracePath, int hosts) =>
+    [
+        "dotnet-trace", "collect", "--providers", "Lattice-Startup:0xffffffffffffffff:4",
+        "--rundown", "false", "--buffersize", "16", "--duration", "00:00:01:00",
+        "--stopping-event-provider-name", "Lattice-Startup", "--stopping-event-event-name",
+        hosts == 0 ? "ShellFirstFrame" : "TasksGridFirstPopulated",
+        "--show-child-io", "--output", tracePath, "--", executable,
+    ];
+}
+
+public sealed record MemorySample(double SecondsFromStart, long WorkingSetBytes, long PrivateBytes);
+public sealed record RunIdentity(int ProcessId, DateTimeOffset StartedUtc, DateTimeOffset EndedUtc, string Protocol);
+public sealed record StartupRunResult(RunIdentity Run, StartupMeasurements Measurements);
+public sealed record SteadyStateRunResult(RunIdentity Run, int WarmupSeconds, int ConfiguredPollingSeconds,
+    double ObservedPollingSeconds, MemorySample AfterWarmup, MemorySample PollingEnd, MemorySample? AfterOneHour,
+    double ProcessCpuSeconds, double ProcessCpuPercentOfMachine, Dictionary<string, CounterSummary> Counters);
+public sealed record RunMeasurements(StartupRunResult Startup, SteadyStateRunResult SteadyState)
+{
+    public static RunMeasurements Create(StartupRunResult startup, SteadyStateRunResult steadyState)
+    {
+        if (startup.Run.ProcessId == steadyState.Run.ProcessId
+            || startup.Run.EndedUtc > steadyState.Run.StartedUtc)
+            throw new InvalidDataException("Startup and steady-state measurements must come from separate sequential processes.");
+        return new(startup, steadyState);
+    }
+}

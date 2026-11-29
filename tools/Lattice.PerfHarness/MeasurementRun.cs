@@ -13,8 +13,6 @@ namespace Lattice.PerfHarness;
 internal sealed record RunOptions(string Executable, int Hosts, string Load, string Mode,
     string OutputDirectory, int StartPort = 39300, double MessagesPerSecond = 2);
 
-internal sealed record MemorySample(double SecondsFromStart, long WorkingSetBytes, long PrivateBytes);
-
 internal static class MeasurementRun
 {
     private const string Password = "lattice-perf";
@@ -47,6 +45,7 @@ internal static class MeasurementRun
         ToolProcess? daemon = null;
         string stage = "preflight";
         DateTimeOffset date = DateTimeOffset.UtcNow;
+        MeasurementProtocol protocol = MeasurementProtocol.ForMode(options.Mode);
         try
         {
             stage = "tool versions";
@@ -62,8 +61,8 @@ internal static class MeasurementRun
             string daemonAssembly = Path.Combine(AppContext.BaseDirectory, "Lattice.FakeDaemon.dll");
             daemon = new ToolProcess("dotnet", [daemonAssembly, options.StartPort.ToString(CultureInfo.InvariantCulture),
                 options.Hosts.ToString(CultureInfo.InvariantCulture), options.Load, Password,
-                options.MessagesPerSecond.ToString(CultureInfo.InvariantCulture)], repo, Path.Combine(output, "daemon"));
-            await WaitForDaemonAsync(daemon, Path.Combine(output, "daemon.stdout.log"), ct);
+                options.MessagesPerSecond.ToString(CultureInfo.InvariantCulture)], repo, Path.Combine(output, "startup-daemon"));
+            await WaitForDaemonAsync(daemon, Path.Combine(output, "startup-daemon.stdout.log"), ct);
             stage = "write isolated configuration";
             var hosts = Enumerable.Range(0, options.Hosts).Select(i => new HostConfig(
                 Guid.NewGuid(), $"Perf host {i + 1:D2}", "127.0.0.1", options.StartPort + i, Password)).ToArray();
@@ -74,20 +73,50 @@ internal static class MeasurementRun
             RefuseExistingLattice(options.Executable);
             stage = "launch under startup trace";
             string tracePath = Path.Combine(output, "startup.nettrace");
-            // Let the collector stop its EventPipe session before the target is killed:
-            // hard-killing first can leave a nettrace without its final stream block.
-            string traceDuration = options.Mode == "screening" ? "00:00:03:00" : "00:01:01:00";
-            trace = new ToolProcess("dotnet", ["dotnet-trace", "collect", "--providers", "Lattice-Startup:0xffffffffffffffff:4",
-                "--rundown", "false", "--duration", traceDuration, "--show-child-io", "--output", tracePath, "--", options.Executable], repo, Path.Combine(output, "trace"));
+            // Stop on the milestone, flushing the nettrace BEFORE terminating the target.
+            // The 60 s duration is a failure bound, not the normal collection duration.
+            trace = new ToolProcess("dotnet", MeasurementProtocol.StartupArguments(options.Executable, tracePath, options.Hosts),
+                repo, Path.Combine(output, "startup-trace"));
             app = await FindLaunchedAppAsync(options.Executable, trace.Process, ct);
+            DateTime startupStart = app.StartTime.ToUniversalTime();
+            int startupPid = app.Id;
+            stage = "startup trace completion";
+            using (var flush = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                flush.CancelAfter(TimeSpan.FromSeconds(75));
+                await trace.WaitAsync(flush.Token);
+            }
+            if (trace.Process.ExitCode != 0) throw new IOException("Startup trace failed; see startup-trace logs.");
+            StartupMeasurements startup = StartupTrace.Read(tracePath, startupPid, startupStart, options.Hosts);
+            await StopAppAsync(app);
+            app = null;
+            var startupRun = new StartupRunResult(new(startupPid, startupStart, DateTimeOffset.UtcNow, MeasurementProtocol.Startup), startup);
+            await trace.DisposeAsync();
+            trace = null;
+            await daemon.DisposeAsync();
+            daemon = null;
+
+            // A fresh daemon resets its message clock, and a fresh app never enables the
+            // startup provider. Only dotnet-counters attaches during the polling window.
+            stage = "steady-state daemon";
+            daemon = new ToolProcess("dotnet", [daemonAssembly, options.StartPort.ToString(CultureInfo.InvariantCulture),
+                options.Hosts.ToString(CultureInfo.InvariantCulture), options.Load, Password,
+                options.MessagesPerSecond.ToString(CultureInfo.InvariantCulture)], repo, Path.Combine(output, "steady-state-daemon"));
+            await WaitForDaemonAsync(daemon, Path.Combine(output, "steady-state-daemon.stdout.log"), ct);
+            new LatticeConfig(5, hosts).Save(LatticeConfig.DefaultPath);
+            File.Delete(Path.Combine(configDirectory, "ui-state.json"));
+            RefuseExistingLattice(options.Executable);
+            stage = "direct steady-state launch";
+            await using var direct = new ToolProcess(options.Executable, [], repo, Path.Combine(output, "steady-state-app"));
+            app = Process.GetProcessById(direct.Process.Id);
             DateTime processStart = app.StartTime.ToUniversalTime();
             int processId = app.Id;
-            Console.WriteLine($"Lattice PID {processId}; settling for 30 seconds from process start.");
-            stage = "idle memory";
-            await DelayUntilAsync(processStart.AddSeconds(30), app, daemon.Process, ct);
-            MemorySample idle = Sample(app, processStart);
+            Console.WriteLine($"Startup PID {startupPid} ended. Fresh steady-state PID {processId}; polling warmup {protocol.WarmupSeconds} s.");
+            stage = "polling warmup memory";
+            await DelayUntilAsync(processStart.AddSeconds(protocol.WarmupSeconds), app, daemon.Process, ct);
+            MemorySample afterWarmup = Sample(app, processStart);
             stage = "polling counters";
-            int seconds = options.Mode == "screening" ? 120 : 600;
+            int seconds = protocol.PollingSeconds;
             string counterPath = Path.Combine(output, "counters.json");
             counters = new ToolProcess("dotnet", ["dotnet-counters", "collect", "--process-id", processId.ToString(CultureInfo.InvariantCulture),
                 "--counters", "EventCounters\\System.Runtime[gc-heap-size,working-set,alloc-rate,gen-0-gc-count,gen-1-gc-count,gen-2-gc-count,cpu-usage]",
@@ -95,7 +124,7 @@ internal static class MeasurementRun
                 "--output", counterPath], repo, Path.Combine(output, "counters"));
             DateTime pollingStart = DateTime.UtcNow;
             TimeSpan cpuBefore = app.TotalProcessorTime;
-            var samples = new List<MemorySample> { idle };
+            var samples = new List<MemorySample> { afterWarmup };
             while (!counters.Process.HasExited)
             {
                 EnsureAlive(app, daemon.Process);
@@ -111,43 +140,38 @@ internal static class MeasurementRun
             MemorySample pollingEnd = Sample(app, processStart);
             Dictionary<string, CounterSummary> counterSummaries = CounterResults.Read(await File.ReadAllTextAsync(counterPath, ct));
             MemorySample? afterOneHour = null;
-            if (options.Mode == "full")
+            if (protocol.MemoryAtSeconds is int memoryAt)
             {
                 stage = "one-hour memory";
                 Console.WriteLine("Polling window complete; keeping the same process alive until one hour from process start.");
-                await DelayUntilAsync(processStart.AddHours(1), app, daemon.Process, ct);
+                await DelayUntilAsync(processStart.AddSeconds(memoryAt), app, daemon.Process, ct);
                 afterOneHour = Sample(app, processStart);
             }
-            stage = "startup event decode";
-            // The bounded collector finishes after the last memory sample, with a
-            // margin for counters attachment. Its normal stop flushes the stream.
-            using (var flush = CancellationTokenSource.CreateLinkedTokenSource(ct))
-            {
-                flush.CancelAfter(TimeSpan.FromSeconds(90));
-                await trace.WaitAsync(flush.Token);
-            }
-            StartupMeasurements startup = StartupTrace.Read(tracePath, processId, processStart, options.Hosts);
+            await StopAppAsync(app);
+            app = null;
+            var steadyStateRun = new SteadyStateRunResult(new(processId, processStart, DateTimeOffset.UtcNow, MeasurementProtocol.SteadyState),
+                protocol.WarmupSeconds, seconds, pollingWallSeconds, afterWarmup, pollingEnd, afterOneHour, cpuSeconds,
+                cpuSeconds / pollingWallSeconds / Environment.ProcessorCount * 100, counterSummaries);
+            RunMeasurements runs = RunMeasurements.Create(startupRun, steadyStateRun);
+            stage = "write result";
             await File.WriteAllTextAsync(Path.Combine(output, "process-samples.json"), JsonSerializer.Serialize(samples, JsonOptions), ct);
             string hash;
             using (FileStream stream = File.OpenRead(options.Executable))
                 hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
             var result = new
             {
-                schemaVersion = 1, dateUtc = date, os = RuntimeInformation.OSDescription,
+                schemaVersion = 2, purpose = "Instrumented infrastructure validation, not an origin/main baseline.",
+                dateUtc = date, os = RuntimeInformation.OSDescription,
                 architecture = RuntimeInformation.OSArchitecture.ToString(), runtime = RuntimeInformation.FrameworkDescription,
                 logicalProcessors = Environment.ProcessorCount, options.Hosts, options.Load, options.Mode,
-                options.MessagesPerSecond, pollingIntervalSeconds = 5, idleSettleSeconds = 30,
-                configuredPollingSeconds = seconds, observedPollingSeconds = pollingWallSeconds,
+                options.MessagesPerSecond, pollingIntervalSeconds = 5,
                 versions, executable = options.Executable, executableSha256 = hash,
                 artifactBytes = new FileInfo(options.Executable).Length,
                 publishDirectoryBytes = Directory.EnumerateFiles(Path.GetDirectoryName(options.Executable)!, "*", SearchOption.AllDirectories)
                     .Sum(p => new FileInfo(p).Length),
-                getStateBytes = Encoding.UTF8.GetByteCount(workload.State), startup, idle, pollingEnd, afterOneHour,
-                processCpuSeconds = cpuSeconds,
-                processCpuPercentOfMachine = cpuSeconds / pollingWallSeconds / Environment.ProcessorCount * 100,
-                counters = counterSummaries,
+                getStateBytes = Encoding.UTF8.GetByteCount(workload.State),
+                startup = runs.Startup, steadyState = runs.SteadyState,
                 rawFiles = new[] { "startup.nettrace", "counters.json", "process-samples.json" },
-                protocol = "OS process creation to first post-Opened animation callback / first nonempty reconciled Tasks rows; dotnet-trace launches with diagnostic startup suspension. Idle at 30 s; 1 s EventCounters; default visible Tasks page. Instrumented validation run, not an origin/main baseline.",
             };
             await File.WriteAllTextAsync(Path.Combine(output, "result.json"), JsonSerializer.Serialize(result, JsonOptions), ct);
             Console.WriteLine($"Wrote {Path.Combine(output, "result.json")}");
@@ -184,6 +208,13 @@ internal static class MeasurementRun
                 }
             }
         }
+    }
+
+    private static async Task StopAppAsync(Process app)
+    {
+        if (!app.HasExited) app.Kill(entireProcessTree: true);
+        await app.WaitForExitAsync(CancellationToken.None);
+        app.Dispose();
     }
 
     private static MemorySample Sample(Process app, DateTime start)

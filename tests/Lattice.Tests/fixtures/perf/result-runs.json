@@ -1,0 +1,49 @@
+{
+  "steadyState": {
+    "configuredPollingSeconds": 120,
+    "afterOneHour": null,
+    "processCpuPercentOfMachine": 0.1,
+    "afterWarmup": {
+      "secondsFromStart": 30,
+      "workingSetBytes": 300000000,
+      "privateBytes": 250000000
+    },
+    "run": {
+      "startedUtc": "2026-11-29T10:00:04Z",
+      "protocol": "steady-state-v2: fresh direct apphost launch; no startup trace/provider; Process memory/CPU sampling each second; 30 s polling warmup, not idle; dotnet-counters EventCounters/System.Runtime attachment adds unquantified overhead; visible Tasks page.",
+      "endedUtc": "2026-11-29T10:02:34Z",
+      "processId": 202
+    },
+    "warmupSeconds": 30,
+    "observedPollingSeconds": 120,
+    "counters": {
+      "GC Heap Size (MB)": {
+        "max": 4,
+        "min": 0,
+        "last": 4,
+        "first": 0,
+        "sum": 4,
+        "mean": 2,
+        "samples": 2
+      }
+    },
+    "processCpuSeconds": 2,
+    "pollingEnd": {
+      "secondsFromStart": 150,
+      "workingSetBytes": 310000000,
+      "privateBytes": 260000000
+    }
+  },
+  "startup": {
+    "run": {
+      "startedUtc": "2026-11-29T10:00:00Z",
+      "protocol": "startup-v2: separate launch by dotnet-trace; only Lattice-Startup; stop at TasksGridFirstPopulated (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.",
+      "endedUtc": "2026-11-29T10:00:03Z",
+      "processId": 101
+    },
+    "measurements": {
+      "shellFirstFrameMs": 1250,
+      "tasksGridFirstPopulatedMs": 1800
+    }
+  }
+}

@@ -87,14 +87,20 @@ first exit any remaining Lattice process; the next harness run automatically res
 the old journal **before** taking a fresh backup. Interrupted restoration is repeatable;
 a missing original backup fails closed and leaves the journal for inspection.
 
-The measurement protocol is fixed for comparisons:
+The v2 measurement protocol uses **two sequential app processes** with separate
+PIDs, start/end timestamps and protocol strings in `result.json` (schema 2):
 
 - `dotnet-trace` launches the app with the `Lattice-Startup` provider enabled before
   managed execution. Reported startup times use event timestamps minus the OS process
   start time. Diagnostic startup suspension/attachment is included, so these numbers
   must be compared using the same tool versions and launch protocol.
-  The collector stops normally at 3 minutes (`screening`) or 61 minutes (`full`),
-  after the last measurement, before the harness terminates any surviving target.
+  The collector's stopping-event option stops at `TasksGridFirstPopulated` (or
+  `ShellFirstFrame` for zero hosts). Its 60-second duration is a failure bound.
+  Only the `Lattice-Startup` provider is requested, with a 16 MB buffer and rundown
+  disabled. These startup times **include dotnet-trace handshake/startup suspension
+  overhead**; use them only for relative comparisons under identical tool versions.
+  The trace is decoded before a fresh steady-state app and fake daemon are launched.
+  No counters run during startup. The collector stops normally before target cleanup.
   This preserves a complete nettrace end block; killing the target first can
   truncate the trace. Diagnostic tools have owned, redirected stdin pipes.
 - `ShellFirstFrame` is the first `RequestAnimationFrame` callback requested after
@@ -103,10 +109,23 @@ The measurement protocol is fixed for comparisons:
   completed Tasks row reconciliation with a nonempty collection, not a rendered grid.
   Both events are process-wide and emit at most once; the disabled path does not
   allocate or register a render callback. No-host runs expect no Tasks event.
-- At 30 seconds from process start, sample working set and private bytes through
-  `Process`. Collect 120 seconds (`screening`) or 600 seconds (`full`) of 1-second
+- The steady-state run launches the apphost directly, with no `dotnet-trace` and no
+  startup EventPipe subscription/provider. After 30 seconds of **polling warmup**,
+  sample working set and private bytes through `Process`; this is not an idle
+  measurement when hosts are attached. Then attach `dotnet-counters` for 120 seconds
+  (`screening`) or 600 seconds (`full`) of 1-second
   `EventCounters\System.Runtime` counters. Explicit EventCounters selection avoids
   .NET 10's preference for Meter instruments with different names.
+  `dotnet-counters` itself subscribes over EventPipe and adds overhead; that overhead
+  has not been quantified. There is no simultaneous trace session. If a repeated
+  comparison establishes measurable counters overhead, add a separate Process-only
+  control launch before interpreting gains; pre-attachment samples alone cannot
+  establish its magnitude (warmup/GC changes confound that comparison).
+- `screening` is one short startup run plus one two-minute steady-state polling
+  window, after warmup. `full` is for the base tree and final adopted combination:
+  one startup run plus a fresh process with a ten-minute counter window, kept alive
+  until one hour from creation for the final memory sample. Counters exit after
+  ten minutes; no trace/counters collector remains for the rest of the hour.
 - Preserve `gc-heap-size`, `working-set`, `alloc-rate`, gen0/1/2 collection counts and
   `cpu-usage` in `counters.json`, with display units intact. `result.json` contains
   first/last/mean/min/max/sum and sample counts. Rate counters use a 1-second interval;
@@ -122,6 +141,14 @@ The measurement protocol is fixed for comparisons:
   Raw trace/counters and stdout/stderr logs remain beside it. Missing startup events
   or any required counter cause failure, not fabricated zeros. A failure inside the
   run writes `failure.json` with the failed stage.
+
+`tests/Lattice.Tests/fixtures/perf/result-runs.json` is a small **synthetic schema
+fixture**, not measured performance or an issue baseline. The sibling counters
+fixture exercises display units, zero values and unrelated-provider filtering.
+Real `startup` measurements belong exclusively to the startup PID;
+`steadyState` contains the other PID's warmup/polling/hour memory and counters.
+Overlapping runs or reuse of the same PID fail result assembly. Do not compare
+v1 single-process numbers directly to v2 numbers.
 
 An instrumented phase 0 acceptance run validates the harness. It is **not** the
 issue's `origin/main` before-baseline. Establish that baseline from the base tree,
