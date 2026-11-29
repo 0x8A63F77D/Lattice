@@ -1,6 +1,13 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:Lattice.App.Views">
+  <Style Selector="TextBlock.bandLabel">
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="NoWrap" />
+    <Setter Property="MaxLines" Value="1" />
+    <!-- SlotMargin is written at Style priority by BandLabel: the selector's TextBlock
+         self type cannot compile a binding to the derived property. Local margins still win. -->
+  </Style>
   <!-- Marker classes for the one alignment invariant that spans the whole app (issues #180, #185):
        wherever a FIXED-SIZE MARK is centred beside a text label, the mark must sit on the label's
        reference BAND, not on its line box.

@@ -93,6 +93,7 @@
   <x:Double x:Key="LatticeStatusBarHeight">28</x:Double>
   <CornerRadius x:Key="LatticeSurfaceRadius">8</CornerRadius>
   <CornerRadius x:Key="LatticeControlRadius">4</CornerRadius>
+  <CornerRadius x:Key="LatticeSmallRadius">2</CornerRadius>
   <Thickness x:Key="LatticePagePadding">16</Thickness>
   <x:Double x:Key="LatticeGap">8</x:Double>
 </ResourceDictionary>
