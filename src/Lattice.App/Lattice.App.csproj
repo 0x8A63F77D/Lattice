@@ -130,5 +130,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Lattice.App.Tests" />
+    <InternalsVisibleTo Include="Lattice.VisualTests" />
+    <InternalsVisibleTo Include="Lattice.FontReadout" />
   </ItemGroup>
 </Project>

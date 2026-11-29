@@ -18,6 +18,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      LATTICE_FONT_MANIFEST_DIR: ${{ github.workspace }}/artifacts/font-manifests
     steps:
       - uses: actions/checkout@v5
         with:
@@ -29,8 +31,36 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Install Linux CJK font
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
       - run: dotnet build Lattice.sln -c Release -warnaserror
+        id: build
       - run: dotnet test Lattice.sln -c Release --no-build
+      - name: Read unpinned runtime default
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet run --project tools/Lattice.FontReadout -c Release --no-build
+      - name: Upload font manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: font-manifests-${{ matrix.os }}
+          path: ${{ env.LATTICE_FONT_MANIFEST_DIR }}
+          if-no-files-found: warn
+      - name: Font manifest summary
+        if: always()
+        shell: bash
+        run: |
+          for manifest in "$LATTICE_FONT_MANIFEST_DIR"/*.tsv; do
+            if [ -f "$manifest" ]; then
+              echo "### $(basename "$manifest")" >> "$GITHUB_STEP_SUMMARY"
+              echo '```tsv' >> "$GITHUB_STEP_SUMMARY"
+              cat "$manifest" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
   model-check:
     runs-on: ubuntu-latest
