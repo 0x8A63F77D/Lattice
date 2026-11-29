@@ -1,0 +1,86 @@
+using System.Text;
+using System.Xml.Linq;
+using System.Net;
+using System.Net.Sockets;
+using Lattice.Boinc.GuiRpc;
+using Lattice.FakeDaemon;
+using Xunit;
+
+namespace Lattice.Tests;
+
+public class FakeDaemonTests
+{
+    [Theory]
+    [InlineData("")]
+    [InlineData("measurement-password")]
+    public async Task Real_client_can_read_all_polling_ops_and_authentication_is_checked(string password)
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        await using var fleet = new DaemonFleet(port, 1, Workload.Create("small"), password);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var client = new BoincGuiRpcClient();
+        await client.ConnectAsync("127.0.0.1", port, timeout.Token);
+        if (password.Length > 0)
+        {
+            Assert.False(await client.AuthorizeAsync("wrong-password", timeout.Token));
+            await Assert.ThrowsAsync<BoincUnauthorizedException>(() => client.GetStateAsync(timeout.Token));
+            Assert.True(await client.AuthorizeAsync(password, timeout.Token));
+        }
+        Assert.Equal(8, (await client.ExchangeVersionsAsync(timeout.Token)).Major);
+        Assert.Equal(200, (await client.GetStateAsync(timeout.Token)).Results.Count);
+        Assert.Equal(200, (await client.GetResultsAsync(ct: timeout.Token)).Count);
+        Assert.NotNull(await client.GetCcStatusAsync(timeout.Token));
+        Assert.Equal(2, (await client.GetProjectStatusAsync(timeout.Token)).Count);
+        Assert.NotNull(await client.GetFileTransfersAsync(timeout.Token));
+        Assert.NotNull(await client.GetStatisticsAsync(timeout.Token));
+        Assert.Empty(await client.GetMessagesAsync(int.MaxValue - 1, timeout.Token));
+    }
+
+    // Existing canned shapes mirror client/gui_rpc_server_ops.cpp's handle_get_state /
+    // handle_get_results and client/client_msgs.cpp MESSAGE_DESCS::write (CDATA bodies).
+    [Theory]
+    [InlineData("small", 500_000, 200)]
+    [InlineData("busy", 5_000_000, 2000)]
+    public void Workload_has_target_size_and_consistent_typed_references(string load, int bytes, int count)
+    {
+        Workload data = Workload.Create(load);
+        Assert.InRange(Encoding.UTF8.GetByteCount(data.State), bytes * 0.9, bytes * 1.1);
+        XElement root = RpcReplyParser.Parse(data.State);
+        CcState state = CcState.Parse(RpcReplyParser.RequireContainer(root, "client_state", "get_state"));
+        Assert.Equal(count, state.Results.Count);
+        Assert.Equal(count, state.Workunits.Count);
+        Assert.Equal(count, state.Results.Select(r => r.Name).Distinct().Count());
+        Assert.Equal(count, state.Workunits.Select(w => w.Name).Distinct().Count());
+        Assert.All(state.Results, r =>
+        {
+            Assert.Single(state.Workunits.Where(w => w.Name == r.WorkunitName));
+            Assert.Single(state.Projects.Where(p => p.MasterUrl == r.ProjectUrl));
+        });
+        Assert.All(state.Workunits, w => Assert.Single(state.Apps.Where(a => a.Name == w.AppName)));
+        Assert.All(state.AppVersions, v => Assert.Single(state.Apps.Where(a => a.Name == v.AppName)));
+        Result[] delta = RpcReplyParser.Parse(data.Results).Element("results")!.Elements("result")
+            .Select(Result.Parse).ToArray();
+        Assert.Equal(state.Results, delta);
+        Assert.DoesNotContain(" />", data.State);
+        Assert.Equal(state.Projects.Select(p => p.MasterUrl),
+            RpcReplyParser.Parse(data.Projects).Element("projects")!.Elements("project")
+                .Select(p => (string)p.Element("master_url")!));
+    }
+
+    [Fact]
+    public void Messages_are_monotonic_filtered_and_generated_at_configured_rate()
+    {
+        DateTimeOffset epoch = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        Message[] Read(int after, int seconds, double rate) => RpcReplyParser.Parse(
+            Workload.Messages(after, TimeSpan.FromSeconds(seconds), rate, epoch))
+            .Element("msgs")!.Elements("msg").Select(Message.Parse).ToArray();
+        Assert.Equal([1, 2, 3, 4, 5, 6], Read(0, 3, 2).Select(m => m.Seqno));
+        Assert.Equal([5, 6], Read(4, 3, 2).Select(m => m.Seqno));
+        Assert.Empty(Read(6, 3, 2));
+        Assert.Empty(Read(0, 30, 0));
+        Assert.Equal(epoch.AddSeconds(3), Read(5, 3, 2).Single().Timestamp);
+    }
+}
