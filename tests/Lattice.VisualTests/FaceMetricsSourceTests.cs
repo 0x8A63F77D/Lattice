@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
@@ -11,9 +9,8 @@ using Xunit;
 namespace Lattice.VisualTests;
 
 /// <summary>
-/// Unit gate for <see cref="FaceMetricsSource"/> (plan S1.1; F4/F5). The reference reader in this
-/// file uses PUBLIC SkiaSharp API only (stream copied into SKData, scanned by collection index).
-/// It is a stand-in for the independent FaceMetricsOracle of S1.2, which supersedes it.
+/// Unit gate for <see cref="FaceMetricsSource"/> (plan S1.1; F4/F5), using S1.2's independent
+/// public-API-only oracle for the reference metrics.
 /// </summary>
 public class FaceMetricsSourceTests
 {
@@ -32,35 +29,6 @@ public class FaceMetricsSourceTests
         return face.FamilyName == family ? face : null; // a substituted family is ABSENT
     }
 
-    /// <summary>Reference read: public API only. Finds the collection member whose family and style
-    /// match the glyph typeface; fails loudly unless exactly one does.</summary>
-    private static SKFontMetrics Reference(GlyphTypeface face, double size, bool hinted = false)
-    {
-        Assert.True(face.PlatformTypeface.TryGetStream(out var stream));
-        using var copy = new MemoryStream();
-        using (stream) stream.CopyTo(copy);
-        using var data = SKData.CreateCopy(copy.ToArray());
-
-        var matches = new List<SKTypeface>();
-        for (int i = 0; i < 64; i++)
-        {
-            var candidate = SKTypeface.FromData(data, i);
-            if (candidate is null) break;
-            if (candidate.FamilyName == face.FamilyName
-                && candidate.FontWeight == (int)face.Weight
-                && candidate.FontSlant == (face.Style == FontStyle.Normal ? SKFontStyleSlant.Upright
-                    : face.Style == FontStyle.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Oblique))
-                matches.Add(candidate);
-            else candidate.Dispose();
-        }
-        var typeface = Assert.Single(matches);
-        using var font = hinted
-            ? new SKFont(typeface, (float)size)
-            : new SKFont(typeface, (float)size) { Hinting = SKFontHinting.None, Subpixel = true, LinearMetrics = true };
-        font.GetFontMetrics(out var m);
-        return m;
-    }
-
     private static SkiaFaceMetrics Read(GlyphTypeface face, double size)
     {
         var r = FaceMetricsSource.Read(face, size);
@@ -77,7 +45,7 @@ public class FaceMetricsSourceTests
         var face = Present("Inter");
         Assert.NotNull(face);
         var got = Read(face!, size);
-        var want = Reference(face!, size);
+        var want = FaceMetricsOracle.Read(face!, size);
         Assert.Equal(want.Ascent, got.Ascent, Tolerance);
         Assert.Equal(want.Descent, got.Descent, Tolerance);
         Assert.Equal(want.CapHeight, got.CapHeight, Tolerance);
@@ -94,7 +62,7 @@ public class FaceMetricsSourceTests
         foreach (var (family, face) in present)
         {
             var got = Read(face!, 12);
-            var want = Reference(face!, 12);
+            var want = FaceMetricsOracle.Read(face!, 12);
             Assert.Equal(family, got.Family);
             Assert.Equal(want.CapHeight, got.CapHeight, Tolerance);
             Assert.Equal(want.Ascent, got.Ascent, Tolerance);
@@ -109,8 +77,10 @@ public class FaceMetricsSourceTests
         var face = Present(HintingSensitiveFamilies[0]);
         if (face is null) return; // not on this host; Inter is hinting-insensitive, see report
         var got = Read(face, 12);
-        var hinted = Reference(face, 12, hinted: true);
-        var unhinted = Reference(face, 12);
+        using var typeface = FaceMetricsOracle.OpenTypeface(face);
+        using var font = new SKFont(typeface, 12);
+        font.GetFontMetrics(out var hinted);
+        var unhinted = FaceMetricsOracle.Read(face, 12);
         Assert.NotEqual(hinted.CapHeight, unhinted.CapHeight);
         Assert.Equal(unhinted.CapHeight, got.CapHeight, Tolerance);
     }
