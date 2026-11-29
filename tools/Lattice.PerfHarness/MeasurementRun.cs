@@ -21,6 +21,7 @@ internal static class MeasurementRun
     public static async Task RunAsync(RunOptions options, CancellationToken ct)
     {
         string repo = FindRepository();
+        MeasurementProtocol protocol = MeasurementProtocol.ForMode(options.Mode);
         string output = options.OutputDirectory;
         if (Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any())
             throw new IOException("Use an empty output directory so measurements cannot overwrite evidence.");
@@ -38,14 +39,13 @@ internal static class MeasurementRun
         Console.WriteLine($"Recovery journal: {backup}");
         ConfigIsolation.Recover(configDirectory, backup);
         RefuseLoginRegistration();
-        using var isolation = ConfigIsolation.Begin(configDirectory, backup);
+        var isolation = ConfigIsolation.Begin(configDirectory, backup);
         Process? app = null;
         ToolProcess? trace = null;
         ToolProcess? counters = null;
         ToolProcess? daemon = null;
         string stage = "preflight";
         DateTimeOffset date = DateTimeOffset.UtcNow;
-        MeasurementProtocol protocol = MeasurementProtocol.ForMode(options.Mode);
         try
         {
             stage = "tool versions";
@@ -186,27 +186,28 @@ internal static class MeasurementRun
         }
         finally
         {
-            // Kill the target BEFORE restoration, including on cancellation or tool failure.
-            // Nested finally scopes guarantee all tools and the config journal are handled
-            // even if an earlier cleanup throws. The outer using restores the originals.
-            try
+            var failures = new List<Exception>();
+            try { if (app is not null) await StopAppAsync(app); }
+            catch (Exception ex) { failures.Add(ex); }
+            // Stop collectors first so they cannot launch after discovery. Kill orphaned
+            // targets BEFORE draining stdout: a child can inherit an already-exited
+            // collector's pipe and otherwise keep ToolProcess.DisposeAsync waiting forever.
+            foreach (ToolProcess? tool in new[] { counters, trace, daemon })
+                try { tool?.Stop(); }
+                catch (Exception ex) { failures.Add(ex); }
+            try { await LaunchedProcesses.StopAsync(options.Executable, date.UtcDateTime); }
+            catch (Exception ex) { failures.Add(ex); }
+            // Attempt every drain even if another cleanup failed.
+            foreach (ToolProcess? tool in new[] { counters, trace, daemon })
+                try { if (tool is not null) await tool.DisposeAsync(); }
+                catch (Exception ex) { failures.Add(ex); }
+            // Unconditional even when app was never discovered or trace already exited.
+            // A failed cleanup preserves the journal; restoration cannot race a writer.
+            await LaunchedProcesses.RestoreAfterStopAsync(options.Executable, date.UtcDateTime, () =>
             {
-                if (app is not null)
-                {
-                    if (!app.HasExited) app.Kill(entireProcessTree: true);
-                    await app.WaitForExitAsync(CancellationToken.None);
-                    app.Dispose();
-                }
-            }
-            finally
-            {
-                try { if (counters is not null) await counters.DisposeAsync(); }
-                finally
-                {
-                    try { if (trace is not null) await trace.DisposeAsync(); }
-                    finally { if (daemon is not null) await daemon.DisposeAsync(); }
-                }
-            }
+                if (failures.Count > 0) throw new AggregateException("Cleanup failed; originals remain journaled. Exit remaining targets before recovery.", failures);
+                isolation.Dispose();
+            });
         }
     }
 

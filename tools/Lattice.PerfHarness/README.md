@@ -82,10 +82,20 @@ and its sibling `ui-state.json`. No environment variable overrides are introduce
 Before replacement, both original byte sequences (or absence) are durably journaled
 under `<temp>/Lattice.PerfHarness-<config-path-hash>/originals`, printed at launch.
 The journal's `ready.json` is committed only after both backups are complete.
-`finally` stops the target before restoring originals. If the harness is killed,
+`finally` stops all collectors, then unconditionally scans by executable **full
+path and creation time after this run began**, including when the target handle
+was never discovered or the trace parent already exited. Older instances and
+same-named executables at different paths are excluded. Orphans are killed before
+draining inherited log pipes, and checked again before restoring originals. A
+cleanup/inspection failure leaves the recovery journal intact instead of restoring
+files while a possible writer remains. If the harness is killed,
 first exit any remaining Lattice process; the next harness run automatically restores
 the old journal **before** taking a fresh backup. Interrupted restoration is repeatable;
 a missing original backup fails closed and leaves the journal for inspection.
+On Windows, readonly originals are backed up without inheriting readonly on the
+durably flushed copy; original attributes are journaled before temporarily making
+files replaceable and restored with their bytes. Recovery accepts case differences
+in the same Windows directory (Unix identity comparisons remain case-sensitive).
 
 The v2 measurement protocol uses **two sequential app processes** with separate
 PIDs, start/end timestamps and protocol strings in `result.json` (schema 2):

@@ -58,8 +58,44 @@ public sealed class ConfigIsolationTests : IDisposable
         if (exists) Assert.Equal(bytes, File.ReadAllBytes(path));
     }
 
+    [Fact]
+    public void Windows_readonly_original_is_durably_backed_up_and_its_attributes_are_restored()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(Config);
+        string path = Path.Combine(Config, "config.json");
+        File.WriteAllText(path, "original readonly hosts");
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+        using (ConfigIsolation.Begin(Config, Backup))
+        {
+            File.WriteAllText(path, "fake hosts");
+            Assert.True(File.Exists(Path.Combine(Backup, "ready.json")));
+        }
+        Assert.Equal("original readonly hosts", File.ReadAllText(path));
+        Assert.True(File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly));
+        Assert.False(Directory.Exists(Backup));
+    }
+
+    [Fact]
+    public void Windows_recovery_accepts_the_same_directory_with_different_casing()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(Config);
+        File.WriteAllText(Path.Combine(Config, "config.json"), "real hosts");
+        _ = ConfigIsolation.Begin(Config, Backup);
+        File.WriteAllText(Path.Combine(Config, "config.json"), "fake hosts");
+        ConfigIsolation.Recover(Config.ToUpperInvariant(), Backup);
+        Assert.Equal("real hosts", File.ReadAllText(Path.Combine(Config, "config.json")));
+        Assert.False(Directory.Exists(Backup));
+    }
+
     public void Dispose()
     {
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+        if (Directory.Exists(_root))
+        {
+            foreach (string path in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+                File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(_root, recursive: true);
+        }
     }
 }

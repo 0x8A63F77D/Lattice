@@ -46,9 +46,14 @@ internal sealed class ToolProcess : IAsyncDisposable
         await _error.FlushAsync(ct);
     }
 
-    public async ValueTask DisposeAsync()
+    public void Stop()
     {
         if (!Process.HasExited) Process.Kill(entireProcessTree: true);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Stop();
         await WaitAsync(CancellationToken.None);
         Process.Dispose();
         await _output.DisposeAsync();
