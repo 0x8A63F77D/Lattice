@@ -31,7 +31,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      # TODO(D1): install the owner-selected Linux CJK system font on ubuntu-latest here.
+      - name: Install Linux CJK font
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
       - run: dotnet build Lattice.sln -c Release -warnaserror
         id: build
       - run: dotnet test Lattice.sln -c Release --no-build
