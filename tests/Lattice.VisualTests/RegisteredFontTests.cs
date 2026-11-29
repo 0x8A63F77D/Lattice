@@ -39,26 +39,54 @@ public class RegisteredFontTests(ITestOutputHelper output)
     public void Registered_presence_and_coverage_manifest()
     {
         var faces = Families.ToDictionary(family => family, Resolve, StringComparer.Ordinal);
-        var lines = new List<string> { "family\tsize\tA\tD\tgap\tC\tstatus\trole\trequiredOn\tsource" };
+        WriteManifestAndAssert(faces, RegisteredFonts.All, CurrentPlatform, FaceMetricsOracle.Read, WriteManifest);
+    }
+
+    internal static void WriteManifestAndAssert(IReadOnlyDictionary<string, GlyphTypeface?> faces,
+        IReadOnlyList<RegisteredFont> registrations, OSPlatform platform,
+        Func<GlyphTypeface, double, OracleFaceMetrics> readMetrics, Action<string> writeManifest)
+    {
+        var lines = new List<string> { "family\tsize\tA\tD\tgap\tC\tstatus\trole\trequiredOn\tsource\tcandidates" };
+        var mismatches = new List<string>();
         foreach (var (family, face) in faces)
         {
-            var registration = RegisteredFonts.All.SingleOrDefault(font => font.Family == family);
+            var registration = registrations.SingleOrDefault(font => font.Family == family);
             string role = registration?.Role.ToString() ?? "Probe";
             string requiredOn = registration is null ? "-" : string.Join(",", registration.RequiredOn);
             string source = registration?.Source ?? "host probe";
             if (face is null)
-                lines.Add($"{family}\t-\t-\t-\t-\t-\tABSENT\t{role}\t{requiredOn}\t{source}");
+                lines.Add($"{family}\t-\t-\t-\t-\t-\tABSENT\t{role}\t{requiredOn}\t{source}\t" +
+                    Cell(FaceMetricsOracle.DescribeSystemFamilies(family)));
             else
-                foreach (int size in Sizes)
+                try
                 {
-                    var metrics = FaceMetricsOracle.Read(face, size);
-                    lines.Add(string.Create(CultureInfo.InvariantCulture,
-                        $"{family}\t{size}\t{Math.Abs(metrics.Ascent):R}\t{Math.Abs(metrics.Descent):R}\t{metrics.Gap:R}\t{metrics.CapHeight:R}\tPRESENT\t{role}\t{requiredOn}\t{source}"));
+                    foreach (int size in Sizes)
+                    {
+                        var metrics = readMetrics(face, size);
+                        lines.Add(string.Create(CultureInfo.InvariantCulture,
+                            $"{family}\t{size}\t{Math.Abs(metrics.Ascent):R}\t{Math.Abs(metrics.Descent):R}\t{metrics.Gap:R}\t{metrics.CapHeight:R}\tPRESENT\t{role}\t{requiredOn}\t{source}\t-"));
+                    }
+                }
+                catch (InvalidOperationException error)
+                {
+                    // Preserve the oracle failure as evidence, finish the census, then fail below.
+                    mismatches.Add($"{family}: {error.Message}");
+                    lines.Add($"{family}\t-\t-\t-\t-\t-\tMISMATCH\t{role}\t{requiredOn}\t{source}\t" +
+                        Cell(error.Message));
                 }
         }
 
         // Emit the entire census before asserting requirements, so failure still leaves evidence.
         string manifest = string.Join(Environment.NewLine, lines) + Environment.NewLine;
+        writeManifest(manifest);
+        Assert.True(mismatches.Count == 0, string.Join(Environment.NewLine, mismatches));
+        Assert.All(registrations, font => AssertPresence(font, faces[font.Family], platform));
+    }
+
+    private static string Cell(string text) => text.Replace("\t", "\\t").Replace("\r", "\\r").Replace("\n", "\\n");
+
+    private void WriteManifest(string manifest)
+    {
         output.WriteLine(manifest);
         string? directory = Environment.GetEnvironmentVariable("LATTICE_FONT_MANIFEST_DIR");
         if (!string.IsNullOrWhiteSpace(directory))
@@ -67,8 +95,6 @@ public class RegisteredFontTests(ITestOutputHelper output)
             string os = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
             File.WriteAllText(Path.Combine(directory, $"{os}.tsv"), manifest);
         }
-
-        Assert.All(RegisteredFonts.All, font => AssertPresence(font, faces[font.Family], CurrentPlatform));
     }
 
     [AvaloniaTheory]
@@ -77,6 +103,9 @@ public class RegisteredFontTests(ITestOutputHelper output)
     [InlineData(13)]
     public void Production_metrics_agree_with_the_independent_oracle(double size)
     {
+        // xUnit does not order this theory after the census test. Each entry point emits its own
+        // complete census before any oracle/presence assertion can escape.
+        Registered_presence_and_coverage_manifest();
         foreach (string family in Families)
         {
             var face = Resolve(family);
