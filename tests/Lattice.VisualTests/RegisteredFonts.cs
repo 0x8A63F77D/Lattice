@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Lattice.VisualTests;
 
-internal enum FontRole { LatinPinned, LatinRuntime, Cjk }
+internal enum FontRole { LatinPinned, LatinRuntime, Cjk, Probe }
 
 internal sealed record RegisteredFont(string Family, FontRole Role, OSPlatform[] RequiredOn, string Source);
 

@@ -182,6 +182,98 @@ public class FontDiagnosticsTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Unreadable_probe_is_informational_in_both_entry_points(bool compareMetrics)
+    {
+        const string family = "Inter";
+        const string diagnostic = "Expected exactly one stream member for System Font; found 0. Candidates: family=.SF NS";
+        var faces = new Dictionary<string, GlyphTypeface?> { [family] = Inter(FontWeight.Normal) };
+        string? manifest = null;
+
+        var error = Record.Exception(() =>
+        {
+            if (compareMetrics)
+                RegisteredFontTests.AssertRequiredMetrics(faces, [], OSPlatform.Windows, 12,
+                    (_, _) => throw new InvalidOperationException(diagnostic));
+            else
+                RegisteredFontTests.WriteManifestAndAssert(faces, [], OSPlatform.Windows,
+                    (_, _) => throw new InvalidOperationException(diagnostic), text => manifest = text);
+        });
+
+        Assert.Null(error);
+        if (!compareMetrics)
+        {
+            Assert.NotNull(manifest);
+            Assert.Contains("\tMISMATCH\tProbe\t-\thost probe\t" + diagnostic, manifest);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unreadable_required_face_still_fails_in_both_entry_points(bool compareMetrics)
+    {
+        const string diagnostic = "Expected exactly one stream member for Inter; found 0. Candidates: wrong weight";
+        var faces = new Dictionary<string, GlyphTypeface?> { ["Inter"] = Inter(FontWeight.Normal) };
+        RegisteredFont[] registrations =
+            [new("Inter", FontRole.LatinPinned, [OSPlatform.Windows], "required fixture")];
+        string? manifest = null;
+
+        var error = Record.Exception(() =>
+        {
+            if (compareMetrics)
+                RegisteredFontTests.AssertRequiredMetrics(faces, registrations, OSPlatform.Windows, 12,
+                    (_, _) => throw new InvalidOperationException(diagnostic));
+            else
+                RegisteredFontTests.WriteManifestAndAssert(faces, registrations, OSPlatform.Windows,
+                    (_, _) => throw new InvalidOperationException(diagnostic), text => manifest = text);
+        });
+
+        Assert.NotNull(error);
+        Assert.Contains(diagnostic, error.Message);
+        if (!compareMetrics)
+        {
+            Assert.NotNull(manifest);
+            Assert.Contains("\tMISMATCH\tLatinPinned\tWINDOWS\trequired fixture\t" + diagnostic, manifest);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false, "Probe")]
+    [InlineData(true, "Probe")]
+    [InlineData(false, "Optional")]
+    [InlineData(true, "Optional")]
+    [InlineData(false, "OtherPlatform")]
+    [InlineData(true, "OtherPlatform")]
+    public void Non_required_registrations_are_informational(bool compareMetrics, string requirement)
+    {
+        const string diagnostic = "unreadable optional fixture";
+        var face = Inter(FontWeight.Normal);
+        var faces = new Dictionary<string, GlyphTypeface?> { ["Inter"] = face };
+        var registration = new RegisteredFont("Inter",
+            requirement == "Probe" ? FontRole.Probe : FontRole.LatinRuntime,
+            requirement == "Optional" ? [] : [requirement == "Probe" ? OSPlatform.Windows : OSPlatform.OSX],
+            "optional fixture");
+        RegisteredFont[] registrations = [registration];
+        string? manifest = null;
+
+        // Even a Probe with RequiredOn populated is informational; an absent optional face is too.
+        RegisteredFontTests.AssertPresence(registration, null, OSPlatform.Windows);
+        if (compareMetrics)
+            RegisteredFontTests.AssertRequiredMetrics(faces, registrations, OSPlatform.Windows, 12,
+                (_, _) => throw new InvalidOperationException(diagnostic));
+        else
+        {
+            RegisteredFontTests.WriteManifestAndAssert(faces, registrations, OSPlatform.Windows,
+                (_, _) => throw new InvalidOperationException(diagnostic), text => manifest = text);
+            Assert.NotNull(manifest);
+            Assert.Contains("\tMISMATCH\t" + registration.Role, manifest);
+            Assert.Contains(diagnostic, manifest);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Census_file_survives_oracle_or_presence_failure(bool oracleFails)
     {
         const string missing = "Inter Missing Fixture";

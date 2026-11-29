@@ -28,9 +28,12 @@ public class RegisteredFontTests(ITestOutputHelper output)
             ? face : null;
     }
 
+    private static bool IsRequired(RegisteredFont? font, OSPlatform platform) =>
+        font is not null && font.Role != FontRole.Probe && font.RequiredOn.Contains(platform);
+
     internal static void AssertPresence(RegisteredFont font, GlyphTypeface? face, OSPlatform platform)
     {
-        if (font.RequiredOn.Contains(platform))
+        if (IsRequired(font, platform))
             Assert.True(face is not null && face.FamilyName == font.Family,
                 $"Required font {font.Family} is ABSENT on {platform} (source: {font.Source}).");
     }
@@ -51,8 +54,9 @@ public class RegisteredFontTests(ITestOutputHelper output)
         foreach (var (family, face) in faces)
         {
             var registration = registrations.SingleOrDefault(font => font.Family == family);
-            string role = registration?.Role.ToString() ?? "Probe";
-            string requiredOn = registration is null ? "-" : string.Join(",", registration.RequiredOn);
+            string role = (registration?.Role ?? FontRole.Probe).ToString();
+            string requiredOn = registration is null || registration.RequiredOn.Length == 0
+                ? "-" : string.Join(",", registration.RequiredOn);
             string source = registration?.Source ?? "host probe";
             if (face is null)
                 lines.Add($"{family}\t-\t-\t-\t-\t-\tABSENT\t{role}\t{requiredOn}\t{source}\t" +
@@ -69,8 +73,9 @@ public class RegisteredFontTests(ITestOutputHelper output)
                 }
                 catch (InvalidOperationException error)
                 {
-                    // Preserve the oracle failure as evidence, finish the census, then fail below.
-                    mismatches.Add($"{family}: {error.Message}");
+                    // Every unreadable row remains evidence; only this platform's required faces gate.
+                    if (IsRequired(registration, platform))
+                        mismatches.Add($"{family}: {error.Message}");
                     lines.Add($"{family}\t-\t-\t-\t-\t-\tMISMATCH\t{role}\t{requiredOn}\t{source}\t" +
                         Cell(error.Message));
                 }
@@ -106,16 +111,22 @@ public class RegisteredFontTests(ITestOutputHelper output)
         // xUnit does not order this theory after the census test. Each entry point emits its own
         // complete census before any oracle/presence assertion can escape.
         Registered_presence_and_coverage_manifest();
-        foreach (string family in Families)
-        {
-            var face = Resolve(family);
-            if (face is null)
-            {
-                output.WriteLine($"ABSENT: {family}; recorded in the coverage manifest.");
-                continue;
-            }
+        var faces = Families.ToDictionary(family => family, Resolve, StringComparer.Ordinal);
+        AssertRequiredMetrics(faces, RegisteredFonts.All, CurrentPlatform, size, FaceMetricsOracle.Read);
+    }
 
-            var expected = FaceMetricsOracle.Read(face, size);
+    internal static void AssertRequiredMetrics(IReadOnlyDictionary<string, GlyphTypeface?> faces,
+        IReadOnlyList<RegisteredFont> registrations, OSPlatform platform, double size,
+        Func<GlyphTypeface, double, OracleFaceMetrics> readMetrics)
+    {
+        foreach (var registration in registrations.Where(font => IsRequired(font, platform)))
+        {
+            string family = registration.Family;
+            var face = faces[family];
+            AssertPresence(registration, face, platform);
+            Assert.NotNull(face);
+
+            var expected = readMetrics(face, size);
             var result = FaceMetricsSource.Read(face, size);
             Assert.True(result.IsOk, result.IsError ? $"{family}: {result.ErrorValue}" : "");
             var actual = result.ResultValue;
