@@ -25,5 +25,6 @@
     <!-- xunit-free shared fakes (FakeGuiRpcClient, TestData, Wait); consumable from
          every xunit v3 consumer (this project, Lattice.Tests, Lattice.VisualTests). -->
     <ProjectReference Include="../Lattice.TestSupport/Lattice.TestSupport.csproj" />
+    <ProjectReference Include="../../tools/Lattice.FakeDaemon/Lattice.FakeDaemon.csproj" />
   </ItemGroup>
 </Project>

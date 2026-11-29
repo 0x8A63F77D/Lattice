@@ -32,10 +32,26 @@ public class FakeDaemonTests
         Assert.Equal(8, (await client.ExchangeVersionsAsync(timeout.Token)).Major);
         Assert.Equal(200, (await client.GetStateAsync(timeout.Token)).Results.Count);
         Assert.Equal(200, (await client.GetResultsAsync(ct: timeout.Token)).Count);
-        Assert.NotNull(await client.GetCcStatusAsync(timeout.Token));
-        Assert.Equal(2, (await client.GetProjectStatusAsync(timeout.Token)).Count);
-        Assert.NotNull(await client.GetFileTransfersAsync(timeout.Token));
-        Assert.NotNull(await client.GetStatisticsAsync(timeout.Token));
+        CcStatus status = await client.GetCcStatusAsync(timeout.Token);
+        Assert.Equal(RunMode.Auto, status.TaskMode);
+        Assert.Equal(SuspendReason.NotSuspended, status.TaskSuspendReason);
+        var projects = await client.GetProjectStatusAsync(timeout.Token);
+        Assert.Equal(2, projects.Count);
+        var transfers = await client.GetFileTransfersAsync(timeout.Token);
+        Assert.Equal(6, transfers.Count);
+        Assert.All(transfers, t => Assert.Contains(t.ProjectUrl, projects.Select(p => p.MasterUrl)));
+        var statistics = await client.GetStatisticsAsync(timeout.Token);
+        Assert.Equal(2, statistics.Count);
+        Assert.All(statistics, s =>
+        {
+            Assert.Contains(s.MasterUrl, projects.Select(p => p.MasterUrl));
+            Assert.Equal(90, s.Daily.Count);
+        });
+        var all = await client.GetResultsAsync(ct: timeout.Token);
+        Assert.Equal(20, all.Count(r => r.ActiveTask is not null));
+        Assert.Equal(140, all.Count(r => r.ActiveTask is null && r.State == ResultState.FilesDownloaded));
+        Assert.Equal(40, all.Count(r => r.ReadyToReport && r.State == ResultState.FilesUploaded));
+        Assert.Equal(all.Where(r => r.ActiveTask is not null), await client.GetResultsAsync(true, timeout.Token));
         Assert.Empty(await client.GetMessagesAsync(int.MaxValue - 1, timeout.Token));
     }
 
@@ -53,7 +69,7 @@ public class FakeDaemonTests
         Assert.Empty(root.Descendants("command_line"));
         Assert.Empty(root.Descendants("file_info"));
         Assert.True(root.Descendants().Count() >= (load == "busy" ? 150_000 : 15_000));
-        Assert.All(root.Descendants("workunit"), wu => Assert.Equal(12, wu.Elements("file_ref").Count()));
+        Assert.Equal(new[] { 18 }, root.Descendants("workunit").Select(wu => wu.Elements("file_ref").Count()).Distinct());
         Assert.All(root.Descendants("app_version"), av =>
         {
             Assert.Equal(2, av.Elements("file_ref").Count());
@@ -82,6 +98,83 @@ public class FakeDaemonTests
         Assert.Equal(state.Projects.Select(p => p.MasterUrl),
             RpcReplyParser.Parse(data.Projects).Element("projects")!.Elements("project")
                 .Select(p => (string)p.Element("master_url")!));
+    }
+
+    [Fact]
+    public void Reply_keeps_CDATA_literal_while_serializing_compact_empty_tags()
+    {
+        const string literal = "value /> & <authorized /> stays literal";
+        string reply = Workload.Reply(new XElement("msgs", new XElement("empty"), new XCData(literal)));
+        Assert.Contains("<empty/>", reply);
+        Assert.Contains("<![CDATA[" + literal + "]]>", reply);
+        Assert.Equal(literal, XElement.Parse(reply).Element("msgs")!.Value);
+    }
+
+    [Fact]
+    public async Task Fleet_ports_have_independent_connections_and_authentication()
+    {
+        int port = PairPort();
+        await using var fleet = new DaemonFleet(port, 2, Workload.Create("small"), "secret");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var first = new BoincGuiRpcClient();
+        await using var second = new BoincGuiRpcClient();
+        await first.ConnectAsync("127.0.0.1", port, timeout.Token);
+        await second.ConnectAsync("127.0.0.1", port + 1, timeout.Token);
+        Assert.True(await first.AuthorizeAsync("secret", timeout.Token));
+        await Assert.ThrowsAsync<BoincUnauthorizedException>(() => second.GetStateAsync(timeout.Token));
+        Assert.True(await second.AuthorizeAsync("secret", timeout.Token));
+        Assert.Equal(200, (await first.GetResultsAsync(ct: timeout.Token)).Count);
+        Assert.Equal(20, (await second.GetResultsAsync(true, timeout.Token)).Count);
+        await first.DisposeAsync();
+        Assert.Equal(2, (await second.GetProjectStatusAsync(timeout.Token)).Count);
+    }
+
+    [Fact]
+    public async Task Unsupported_operation_returns_an_error_element()
+    {
+        XElement reply = await RawReply("<unsupported/>");
+        Assert.Equal("error", Assert.Single(reply.Elements()).Name.LocalName);
+    }
+
+    [Theory]
+    [InlineData("<active_only/>", 20)]
+    [InlineData("<active_only> TRUE </active_only>", 20)]
+    [InlineData("<active_only> 1 </active_only>", 20)]
+    [InlineData("<active_only>0</active_only>", 200)]
+    public async Task Active_only_uses_BOINC_boolean_tag_semantics(string flag, int count)
+    {
+        XElement reply = await RawReply("<get_results>" + flag + "</get_results>");
+        Assert.Equal(count, reply.Element("results")!.Elements("result").Count());
+    }
+
+    private static async Task<XElement> RawReply(string op)
+    {
+        int port = PairPort();
+        await using var fleet = new DaemonFleet(port, 1, Workload.Create("small"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var socket = new TcpClient();
+        await socket.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+        NetworkStream stream = socket.GetStream();
+        await stream.WriteAsync(Encoding.UTF8.GetBytes("<boinc_gui_rpc_request>" + op + "</boinc_gui_rpc_request>\x03"), timeout.Token);
+        var frame = new List<byte>();
+        byte[] next = new byte[1];
+        while (await stream.ReadAsync(next, timeout.Token) == 1 && next[0] != 3) frame.Add(next[0]);
+        return XElement.Parse(Encoding.UTF8.GetString(frame.ToArray()));
+    }
+
+    private static int PairPort()
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            var first = new TcpListener(IPAddress.Loopback, 0);
+            first.Start();
+            int port = ((IPEndPoint)first.LocalEndpoint).Port;
+            var second = new TcpListener(IPAddress.Loopback, port == 65535 ? port - 1 : port + 1);
+            try { second.Start(); return port == 65535 ? port - 1 : port; }
+            catch (SocketException) { }
+            finally { first.Stop(); second.Stop(); }
+        }
+        throw new IOException("Cannot reserve two consecutive loopback ports.");
     }
 
     [Fact]

@@ -24,7 +24,7 @@ The harness runs one loopback FakeDaemon process with N consecutive listening po
 All hosts use the same load and a fixed measurement password. Each small/busy host
 has 200/2000 results and about 0.5/5 decimal MB of `get_state` XML. Projects,
 applications and versions scale at one set per 100 results; unique workunit/task
-names keep all references consistent. Each workunit has 12 input `file_ref`s;
+names keep all references consistent. Each workunit has 18 input `file_ref`s;
 each app version has an executable and a library reference. Each reference has a
 short `file_name`/`open_name`, `copy_file`, and (for inputs) `optional`; only the
 executable has `main_program`. Counts control size, with no long text padding.
@@ -36,10 +36,26 @@ BOINC `get_state` does not contain `file_info`: see
 [`CLIENT_STATE::write_state_gui`, cs_statefile.cpp lines 952–1025](https://github.com/BOINC/boinc/blob/master/client/cs_statefile.cpp#L952-L1025).
 References are emitted by `APP_VERSION::write` and `WORKUNIT::write` through
 [`FILE_REF::write`, client_types.cpp lines 1134–1153](https://github.com/BOINC/boinc/blob/master/client/client_types.cpp#L1134-L1153)
-(source checked 2026-11-29). Measured small/busy state replies are 467,102/4,667,168
-UTF-8 bytes, 17,860/178,510 elements (excluding the reply wrapper), with maximum text
+(source checked 2026-11-29). Measured small/busy state replies are 512,022/5,116,368
+UTF-8 bytes, 21,740/217,310 elements (excluding the reply wrapper), with maximum text
 length 34. Tests require 15,000/150,000 elements, below those measured counts, and
 text nodes no longer than 256 characters. Both sizes are within ±10% of 0.5/5 MB.
+There are 3,604/36,040 `file_ref`s and zero `file_info`s. The original 150,000
+busy-element floor remains conservative after introducing the mixed task states.
+
+Each project's 100 tasks comprise 10 running (with `active_task`), 70 ready to run
+(downloaded, no `active_task`) and 20 completed/uploaded/ready to report. Global CPU
+suspension is off. `get_results` honors `active_only` by selecting tasks with an
+`active_task`, matching `CLIENT_STATE::write_tasks_gui` (cs_statefile.cpp lines
+1028–1042); the GuiRpc client sends the numeric flag inside `get_results`.
+`get_statistics` supplies 90 consecutive daily records per workload project, using
+the fixture's day plus four credit fields (`PROJECT::write_statistics`); the real
+Statistics projection and chart pipeline produce six visible 90-point series for
+busy (20 histories total). Dates are fixed fixture dates, not current observations.
+Each project has three fixture-shaped transfers with matching project URLs/names
+and project-local endpoints. This enables chart data paths; the measurement's
+default visible page is still Tasks, so this does not measure an interactive
+Statistics page walkthrough.
 
 Standalone daemon and manual real-client smoke:
 

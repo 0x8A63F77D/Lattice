@@ -126,15 +126,19 @@ public sealed class DaemonFleet : IAsyncDisposable
         "exchange_versions" => Workload.Reply(new XElement("server_version",
             new XElement("major", 8), new XElement("minor", 0), new XElement("release", 4))),
         "get_state" => _workload.State,
-        "get_results" => _workload.Results,
+        // BOINC cs_statefile.cpp::write_tasks_gui selects active_tasks, not all downloaded tasks.
+        "get_results" => IsTrue(op.Element("active_only")) ? _workload.ActiveResults : _workload.Results,
         "get_project_status" => _workload.Projects,
         "get_messages" => Workload.Messages((int?)op.Element("seqno") ?? 0, _elapsed.Elapsed, _messageRate, _epoch),
-        "get_cc_status" => Workload.Fixture("get_cc_status"),
-        "get_file_transfers" => Workload.Fixture("get_file_transfers"),
-        "get_statistics" => Workload.Fixture("get_statistics"),
+        "get_cc_status" => _workload.Status,
+        "get_file_transfers" => _workload.Transfers,
+        "get_statistics" => _workload.Statistics,
         // Measurement peers are read-only: unexpected operations fail structurally.
         _ => Workload.Reply(new XElement("error", "Unsupported operation in measurement daemon")),
     };
+
+    private static bool IsTrue(XElement? value) => value is not null &&
+        (value.Value.Trim() is "" or "1" || value.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
 
     public async ValueTask DisposeAsync()
     {
