@@ -317,8 +317,8 @@ internal static class MeasurementRun
             registered = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "Library", "LaunchAgents", "io.github.0x8a63f77d.lattice.plist"));
         else
-            registered = File.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")
-                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"), "autostart", "lattice.desktop"));
+            registered = File.Exists(Path.Combine(LoginRegistrationPaths.ConfigHome(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"),
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), "autostart", "lattice.desktop"));
         if (registered) throw new InvalidOperationException("An existing Lattice start-at-login entry would be healed to the measurement binary. Use a separate OS test account or disable start-at-login before measuring.");
     }
 
