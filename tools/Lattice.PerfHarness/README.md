@@ -300,3 +300,32 @@ grid/daemon-state effects, GC noise and diagnostic overhead. They do not establi
 a causal parsing cost. On any failed point the matrix stops, writes the partial
 summary and exits nonzero, preserving failure/journal evidence.
 
+## Manual CI measurement
+
+`.github/workflows/perf-measure.yml` is workflow_dispatch only, with product ref,
+host count, task tier, screening/full/scaling mode and optional scaling host counts.
+It uses windows-latest/win-x64, ubuntu-latest/linux-x64 and macos-latest/osx-arm64.
+For all six scaling tiers select `tasks=all`; a numeric tier or alias selects one
+tier (useful with a host-count matrix).
+
+The workflow checks out **product code from the requested ref** with full MinVer
+history and measurement tools from the dispatched workflow commit. It applies
+only the initial startup-event patch from commit `68b36d595c31ebb8b67d9c92154b939f821b3837`
+to the base product (or verifies that exact instrumentation is already present).
+It never copies current-branch product files over the base. Any patch conflict
+fails closed. Tool sources, embedded daemon fixtures and the pinned tool manifest
+are overlaid separately; no AOT/GC/trimming/publish properties change. Artifacts
+include base/tool/probe commit IDs, the probe patch, the actual product diff,
+publish/build/harness logs and every result/raw file.
+
+These before numbers are explicitly **base ref plus identical startup instrumentation**,
+not pristine uninstrumented binaries. Preserve `provenance.json` and binary hashes
+when comparing later trees. The ref's product implementations remain the baseline;
+no proposed optimization is overlaid. The result's conservative infrastructure
+label is retained; the sidecar supplies source provenance for later baseline review.
+
+Existing CI runs Avalonia's headless test platform; visual-tests is macOS only.
+This job runs the real Linux apphost under Xvfb with X11/font dependencies. Runner
+accounts are expected to have no login entry or live Lattice; the normal harness
+guards still apply. Local YAML, actionlint and shell parsing plus a base-tree patch
+exercise are static validation only. **未在 runner 上实跑 (not exercised on runners).**
