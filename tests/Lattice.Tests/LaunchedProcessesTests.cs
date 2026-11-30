@@ -8,7 +8,9 @@ public sealed class LaunchedProcessesTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "Lattice.Cleanup.Tests", Guid.NewGuid().ToString("N"));
     private readonly List<Process> _owned = [];
-    private string Shell => OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
+    // macOS /bin/sh re-execs the selected system shell, losing the copied path.
+    private string Shell => OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe")
+        : OperatingSystem.IsMacOS() ? "/bin/bash" : "/bin/sh";
 
     private string CopyShell(string directory)
     {
@@ -17,7 +19,7 @@ public sealed class LaunchedProcessesTests : IDisposable
         string path = Path.Combine(folder, OperatingSystem.IsWindows() ? "CleanupProbe.exe" : "CleanupProbe");
         File.Copy(Shell, path);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return path;
+        return Assert.IsType<string>(ProcessIdentityPolicy.NormalizePath(path));
     }
 
     private Process Start(string executable, params string[] arguments)
@@ -44,6 +46,17 @@ public sealed class LaunchedProcessesTests : IDisposable
     private Process LongLived(string executable) => OperatingSystem.IsWindows()
         ? Start(executable, "/d", "/c", "echo READY&set /p LATTICE_WAIT=")
         : Start(executable, "-c", "printf 'READY\\n'; read value");
+
+    [Fact]
+    public async Task Copied_probe_keeps_its_executable_identity()
+    {
+        string executable = CopyShell("identity");
+        Process probe = LongLived(executable);
+        await Ready(probe);
+        Assert.False(probe.HasExited);
+        Assert.Equal(executable, ProcessIdentityPolicy.NormalizePath(Assert.IsType<string>(probe.MainModule?.FileName)),
+            ignoreCase: OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
+    }
 
     [Theory]
     [InlineData(false)]
