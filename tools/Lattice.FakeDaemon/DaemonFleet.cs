@@ -22,9 +22,11 @@ public sealed class DaemonFleet : IAsyncDisposable
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
     private long _connectionId;
 
+    public IReadOnlyList<int> Ports => _listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray();
+
     public DaemonFleet(int startPort, int hosts, Workload workload, string password = "", double messageRate = 2)
     {
-        if (hosts < 0 || startPort < 1 || startPort + (long)hosts - 1 > 65535)
+        if (hosts < 0 || startPort < 0 || startPort + (long)hosts - 1 > 65535)
             throw new ArgumentOutOfRangeException(nameof(hosts));
         if (!double.IsFinite(messageRate) || messageRate < 0)
             throw new ArgumentOutOfRangeException(nameof(messageRate));
@@ -33,7 +35,7 @@ public sealed class DaemonFleet : IAsyncDisposable
         {
             for (int i = 0; i < hosts; i++)
             {
-                var listener = new TcpListener(IPAddress.Loopback, startPort + i);
+                var listener = new TcpListener(IPAddress.Loopback, startPort == 0 ? 0 : startPort + i);
                 listener.Start();
                 _listeners.Add(listener);
                 _acceptors.Add(AcceptAsync(listener));

@@ -46,6 +46,36 @@ public sealed class LaunchedProcessesTests : IDisposable
         : Start(executable, "-c", "printf 'READY\\n'; read value");
 
     [Fact]
+    public async Task Failed_stop_preserves_journal_and_next_start_recovers_without_overwriting_originals()
+    {
+        string config = Path.Combine(_root, "config");
+        string backup = Path.Combine(_root, "journal");
+        Directory.CreateDirectory(config);
+        string path = Path.Combine(config, "config.json");
+        File.WriteAllText(path, "original");
+        var isolation = ConfigIsolation.Begin(config, backup);
+        File.WriteAllText(path, "measurement");
+        int restores = 0;
+        await Assert.ThrowsAsync<IOException>(() => LaunchedProcesses.RestoreAfterStopAsync("unused", DateTime.UtcNow,
+            () => { restores++; isolation.Dispose(); }, () => Task.FromException(new IOException("kill denied"))));
+        Assert.Equal(0, restores);
+        Assert.Equal("measurement", File.ReadAllText(path));
+        Assert.True(File.Exists(Path.Combine(backup, "ready.json")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(backup, "config.json")));
+        // A new invocation runs recovery before it takes another backup.
+        using (ConfigIsolation.Begin(config, backup))
+        {
+            Assert.Equal("original", File.ReadAllText(path));
+            Assert.Equal("original", File.ReadAllText(Path.Combine(backup, "config.json")));
+            File.WriteAllText(path, "second measurement");
+        }
+        Assert.Equal("original", File.ReadAllText(path));
+        Assert.False(Directory.Exists(backup));
+        ConfigIsolation.Recover(config, backup);
+        Assert.Equal("original", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task Exited_trace_parent_with_unobserved_live_child_is_cleaned_before_restore()
     {
         string executable = CopyShell("target");

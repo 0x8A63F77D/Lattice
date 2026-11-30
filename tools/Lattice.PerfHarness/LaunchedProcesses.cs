@@ -52,9 +52,10 @@ public static class LaunchedProcesses
         }
     }
 
-    public static async Task RestoreAfterStopAsync(string executable, DateTime startedAfterUtc, Action restore)
+    public static async Task RestoreAfterStopAsync(string executable, DateTime startedAfterUtc, Action restore,
+        Func<Task>? stop = null)
     {
-        await StopAsync(executable, startedAfterUtc);
+        await (stop is null ? StopAsync(executable, startedAfterUtc) : stop());
         restore();
     }
 }

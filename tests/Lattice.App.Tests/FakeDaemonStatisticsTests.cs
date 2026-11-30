@@ -14,11 +14,8 @@ public class FakeDaemonStatisticsTests
     [Fact]
     public async Task Busy_fleet_projects_produce_real_chart_series_with_ninety_observed_days()
     {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        await using var fleet = new DaemonFleet(port, 1, Workload.Create("busy"));
+        await using var fleet = new DaemonFleet(0, 1, Workload.Create("busy"));
+        int port = Assert.Single(fleet.Ports);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await using var client = new BoincGuiRpcClient();
         await client.ConnectAsync("127.0.0.1", port, timeout.Token);

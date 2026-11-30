@@ -15,11 +15,8 @@ public class FakeDaemonTests
     [InlineData("measurement-password")]
     public async Task Real_client_can_read_all_polling_ops_and_authentication_is_checked(string password)
     {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        await using var fleet = new DaemonFleet(port, 1, Workload.Create("small"), password);
+        await using var fleet = new DaemonFleet(0, 1, Workload.Create("small"), password);
+        int port = Assert.Single(fleet.Ports);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await using var client = new BoincGuiRpcClient();
         await client.ConnectAsync("127.0.0.1", port, timeout.Token);
@@ -113,13 +110,13 @@ public class FakeDaemonTests
     [Fact]
     public async Task Fleet_ports_have_independent_connections_and_authentication()
     {
-        int port = PairPort();
-        await using var fleet = new DaemonFleet(port, 2, Workload.Create("small"), "secret");
+        await using var fleet = new DaemonFleet(0, 2, Workload.Create("small"), "secret");
+        Assert.Equal(2, fleet.Ports.Distinct().Count());
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var first = new BoincGuiRpcClient();
         await using var second = new BoincGuiRpcClient();
-        await first.ConnectAsync("127.0.0.1", port, timeout.Token);
-        await second.ConnectAsync("127.0.0.1", port + 1, timeout.Token);
+        await first.ConnectAsync("127.0.0.1", fleet.Ports[0], timeout.Token);
+        await second.ConnectAsync("127.0.0.1", fleet.Ports[1], timeout.Token);
         Assert.True(await first.AuthorizeAsync("secret", timeout.Token));
         await Assert.ThrowsAsync<BoincUnauthorizedException>(() => second.GetStateAsync(timeout.Token));
         Assert.True(await second.AuthorizeAsync("secret", timeout.Token));
@@ -149,8 +146,8 @@ public class FakeDaemonTests
 
     private static async Task<XElement> RawReply(string op)
     {
-        int port = PairPort();
-        await using var fleet = new DaemonFleet(port, 1, Workload.Create("small"));
+        await using var fleet = new DaemonFleet(0, 1, Workload.Create("small"));
+        int port = Assert.Single(fleet.Ports);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var socket = new TcpClient();
         await socket.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
@@ -160,21 +157,6 @@ public class FakeDaemonTests
         byte[] next = new byte[1];
         while (await stream.ReadAsync(next, timeout.Token) == 1 && next[0] != 3) frame.Add(next[0]);
         return XElement.Parse(Encoding.UTF8.GetString(frame.ToArray()));
-    }
-
-    private static int PairPort()
-    {
-        for (int attempt = 0; attempt < 100; attempt++)
-        {
-            var first = new TcpListener(IPAddress.Loopback, 0);
-            first.Start();
-            int port = ((IPEndPoint)first.LocalEndpoint).Port;
-            var second = new TcpListener(IPAddress.Loopback, port == 65535 ? port - 1 : port + 1);
-            try { second.Start(); return port == 65535 ? port - 1 : port; }
-            catch (SocketException) { }
-            finally { first.Stop(); second.Stop(); }
-        }
-        throw new IOException("Cannot reserve two consecutive loopback ports.");
     }
 
     [Fact]
