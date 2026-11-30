@@ -239,3 +239,22 @@ experiment are retained in `artifacts/round2-aot*` (ignored evidence, not test f
 An instrumented phase 0 acceptance run validates the harness. It is **not** the
 issue's `origin/main` before-baseline. Establish that baseline from the base tree,
 record its commit and artifact hash, and use this same protocol for later comparisons.
+
+## First-run exit investigation (2026-11-30)
+
+The original `artifacts/screening-win-1-busy` failure was **not** a secondary
+instance returning from activation. The original session transcript (run 108)
+records measured PID **8788**. Re-decoding its retained, complete nettrace gives
+PID 8788 `ShellFirstFrame` at `2026-11-29T12:47:47.8107356Z` and
+`TasksGridFirstPopulated` at `12:47:48.1367910Z`. Counters continued from
+`12:48:17` through `12:49:54` (679 counter events). The single-instance return
+in `src/Lattice.App/Program.cs` occurs before Avalonia initialization; a secondary
+cannot emit either UI milestone. Thus the measured process passed that guard and
+later exited cleanly during polling. Exit code 0 alone does not identify a collision.
+
+The retained trace requests only startup events, and the old failure record has
+no shutdown reason or exit initiator. Those records cannot distinguish a user/UI
+shutdown from diagnostic-console lifetime interaction; neither is established as
+the cause. No product defect is demonstrated. This is an explicit evidence limit,
+not a diagnosis of a single-instance or product bug. The v2 protocol separates
+startup and steady-state lifetimes and refuses existing instances before launch.
