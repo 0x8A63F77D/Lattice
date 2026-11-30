@@ -40,7 +40,7 @@ index db9324a..87cc1bf 100644
          CollectionReconciler.Apply(Rows, Reconcile.diff(existing, aligned), (key, row) => new TaskRow(key, row));
 +        if (Rows.Count > 0)
 +            StartupEvents.Log.TasksGridFirstPopulated();
- 
+
          // The view does NO live shaping: an in-place Update can change a
          // sort-relevant value (a deadline, or whatever column the user header-
 diff --git a/src/Lattice.App/Views/ShellWindow.axaml.cs b/src/Lattice.App/Views/ShellWindow.axaml.cs
@@ -50,7 +50,7 @@ index 5562609..01fffbd 100644
 @@ -57,6 +57,13 @@ public partial class ShellWindow : Window
          DataContextChanged += (_, _) => AttachShell();
      }
- 
+
 +    protected override void OnOpened(EventArgs e)
 +    {
 +        base.OnOpened(e);

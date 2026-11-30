@@ -103,7 +103,7 @@ jobs:
           $patchText = [IO.File]::ReadAllText('tooling/tools/Lattice.PerfHarness/startup-events.patch').Replace("`r`n", "`n")
           [IO.File]::WriteAllText($patch, $patchText, [Text.UTF8Encoding]::new($false))
           $patchSha = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($patchSha -ne '1def1a6163437894368494aaa8e5489ffafb3bd8dec418cfad045e94d93ea6cc') { throw 'Startup instrumentation asset changed unexpectedly' }
+          if ($patchSha -ne '0c213a6089a0a8d4626f505de6cb3c88bb7802ebcb9dd8d459b743e0d0bc78a9') { throw 'Startup instrumentation asset changed unexpectedly' }
           git -C measured apply --reverse --check $patch 2>$null
           $alreadyInstrumented = $LASTEXITCODE -eq 0
           if (-not $alreadyInstrumented) {
