@@ -21,5 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Lattice.TestSupport/Lattice.TestSupport.csproj" />
+    <ProjectReference Include="../../tools/Lattice.FakeDaemon/Lattice.FakeDaemon.csproj" />
+    <ProjectReference Include="../../tools/Lattice.PerfHarness/Lattice.PerfHarness.csproj" />
   </ItemGroup>
 </Project>

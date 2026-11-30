@@ -1,0 +1,138 @@
+{
+  "TargetProcess": "Lattice",
+  "Events": [
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "CPU Usage (%)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "CPU Usage (%)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "CPU Usage (%)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "Working Set (MB)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "Working Set (MB)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "Working Set (MB)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "GC Heap Size (MB)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "GC Heap Size (MB)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "GC Heap Size (MB)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "Gen 0 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "Gen 0 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "Gen 0 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "Gen 1 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "Gen 1 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "Gen 1 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "Gen 2 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "Gen 2 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "Gen 2 GC Count (Count / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 0,
+      "name": "Allocation Rate (B / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 2,
+      "name": "Allocation Rate (B / 1 sec)"
+    },
+    {
+      "provider": "System.Runtime",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 4,
+      "name": "Allocation Rate (B / 1 sec)"
+    },
+    {
+      "provider": "Unrelated.Provider",
+      "timestamp": "2026-11-29T10:00:35Z",
+      "value": 100,
+      "name": "CPU Usage (%)"
+    }
+  ],
+  "StartTime": "2026-11-29T10:00:34Z"
+}

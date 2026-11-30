@@ -342,6 +342,8 @@ public sealed partial class TasksViewModel : ObservableObject, IDisposable
         var aligned = Reconcile.alignToExisting(Rows.Select(h => h.Key).ToArray(), target);
         var existing = Rows.Select(h => (h.Key, h.Data)).ToArray();
         CollectionReconciler.Apply(Rows, Reconcile.diff(existing, aligned), (key, row) => new TaskRow(key, row));
+        if (Rows.Count > 0)
+            StartupEvents.Log.TasksGridFirstPopulated();
 
         // The view does NO live shaping: an in-place Update can change a
         // sort-relevant value (a deadline, or whatever column the user header-

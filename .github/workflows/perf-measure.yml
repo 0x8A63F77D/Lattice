@@ -1,0 +1,177 @@
+name: Manual performance measurement
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Product ref (origin/main is normalized to main)
+        type: string
+        default: origin/main
+        required: true
+      hosts:
+        description: Host count (scaling may override with host_counts)
+        type: choice
+        options: ['0', '1', '10', '30']
+        default: '1'
+      tasks:
+        description: Tasks per host; all runs six tiers in scaling mode only
+        type: choice
+        options: ['200', '500', '1000', '2250', '4500', '9000', small, busy, all]
+        default: busy
+      mode:
+        description: Measurement protocol
+        type: choice
+        options: [screening, full, scaling]
+        default: screening
+      host_counts:
+        description: Optional scaling host counts, e.g. 0,1,10,30 (empty uses hosts)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            apphost: Lattice.exe
+          - os: ubuntu-latest
+            rid: linux-x64
+            apphost: Lattice
+          - os: macos-latest
+            rid: osx-arm64
+            apphost: Lattice
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TARGET_REF: ${{ inputs.target_ref }}
+      HOSTS: ${{ inputs.hosts }}
+      TASKS: ${{ inputs.tasks }}
+      MODE: ${{ inputs.mode }}
+      HOST_COUNTS: ${{ inputs.host_counts }}
+      RID: ${{ matrix.rid }}
+      APPHOST: ${{ github.workspace }}/measured/publish/${{ matrix.apphost }}
+      OUTPUT: ${{ github.workspace }}/artifacts/measurement
+    steps:
+      - name: Checkout measurement tooling from the dispatched workflow commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: tooling
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve product ref and validate inputs
+        id: target
+        run: |
+          $ref = $env:TARGET_REF
+          if ($ref.StartsWith('origin/')) { $ref = $ref.Substring(7) }
+          if ([string]::IsNullOrWhiteSpace($ref) -or $ref.Contains("`n") -or $ref.Contains("`r")) { throw 'Invalid target ref' }
+          if ($env:MODE -ne 'scaling' -and ($env:TASKS -eq 'all' -or $env:HOST_COUNTS)) { throw 'all and host_counts require scaling' }
+          "ref=$ref" >> $env:GITHUB_OUTPUT
+      - name: Checkout measured product with full MinVer history
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          path: measured
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Prepare base product plus minimal startup instrumentation
+        # Before numbers use target_ref product code, NEVER current-branch product
+        # files. Apply only the pinned startup-v3 instrumentation patch; fail closed
+        # on source drift. Tools/fixtures/manifest do not enter the product publish.
+        # This is explicitly target_ref + instrumentation, not a pristine binary.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $baseSha = git -C measured rev-parse HEAD
+          $toolsSha = git -C tooling rev-parse HEAD
+          $probeOriginCommit = '68b36d595c31ebb8b67d9c92154b939f821b3837'
+          $patch = Join-Path $env:GITHUB_WORKSPACE 'artifacts/startup-instrumentation.patch'
+          # Persist the patch as a tool asset: a squash merge can make the original
+          # local probe commit unreachable even with fetch-depth: 0.
+          $patchText = [IO.File]::ReadAllText('tooling/tools/Lattice.PerfHarness/startup-events.patch').Replace("`r`n", "`n")
+          [IO.File]::WriteAllText($patch, $patchText, [Text.UTF8Encoding]::new($false))
+          $patchSha = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($patchSha -ne 'b922a8247c0fc0f735fe0c382ec10a68e254ceb672a15cc308bf8febd9f948dd') { throw 'Startup instrumentation asset changed unexpectedly' }
+          git -C measured apply --reverse --check $patch 2>$null
+          $alreadyInstrumented = $LASTEXITCODE -eq 0
+          if (-not $alreadyInstrumented) {
+            git -C measured apply --check $patch
+            if ($LASTEXITCODE -ne 0) { throw 'Startup instrumentation conflicts with target ref; no product files substituted' }
+            git -C measured apply $patch
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot apply instrumentation' }
+          }
+          # Copy only tool sources and embedded fixtures, excluding local bin/obj.
+          foreach ($directory in @('tools/Lattice.PerfHarness', 'tools/Lattice.FakeDaemon')) {
+            $files = git -C tooling ls-files -- $directory
+            foreach ($file in $files) {
+              $destination = Join-Path 'measured' $file
+              New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
+              Copy-Item -LiteralPath (Join-Path 'tooling' $file) -Destination $destination -Force
+            }
+          }
+          New-Item -ItemType Directory -Force measured/tests/Lattice.Tests/fixtures, measured/.config | Out-Null
+          Copy-Item tooling/tests/Lattice.Tests/fixtures/get_*.xml measured/tests/Lattice.Tests/fixtures -Force
+          Copy-Item tooling/.config/dotnet-tools.json measured/.config/dotnet-tools.json -Force
+          git -C measured diff --binary --output="$env:GITHUB_WORKSPACE/artifacts/applied-product.patch" -- src
+          @{ productRef=$env:TARGET_REF; productCommit=$baseSha; toolsCommit=$toolsSha;
+             instrumentationOriginCommit=$probeOriginCommit; instrumentationAlreadyPresent=$alreadyInstrumented;
+             instrumentationPatchSha256=$patchSha;
+             description='Product from target_ref plus startup events only. Same instrumentation/protocol required for comparisons.'
+          } | ConvertTo-Json | Set-Content artifacts/provenance.json -Encoding utf8
+      - name: Restore pinned tools
+        working-directory: measured
+        run: |
+          dotnet tool restore 2>&1 | Tee-Object ../artifacts/tool-restore.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish measured product and build measurement tools
+        working-directory: measured
+        run: |
+          dotnet publish src/Lattice.App -c Release -r $env:RID -o publish 2>&1 | Tee-Object ../artifacts/publish.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build tools/Lattice.PerfHarness -c Release -warnaserror 2>&1 | Tee-Object ../artifacts/harness-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Linux display dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y xvfb libfontconfig1 libx11-6 libice6 libsm6 libgl1
+      - name: Measure Windows or macOS
+        if: runner.os != 'Linux'
+        working-directory: measured
+        run: |
+          $arguments = @('tools/Lattice.PerfHarness/bin/Release/net10.0/Lattice.PerfHarness.dll', $env:APPHOST, $env:HOSTS, $env:TASKS, $env:MODE, $env:OUTPUT)
+          if ($env:HOST_COUNTS) { $arguments += @('--hosts', $env:HOST_COUNTS) }
+          dotnet @arguments 2>&1 | Tee-Object ../artifacts/harness.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Measure Linux under Xvfb
+        if: runner.os == 'Linux'
+        working-directory: measured
+        shell: bash
+        # Existing ci.yml uses Avalonia's headless test platform and visual-tests.yml
+        # runs only on macOS. A real Linux apphost needs X11, so use Xvfb here.
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ -n "$HOST_COUNTS" ]]; then extra+=(--hosts "$HOST_COUNTS"); fi
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+            dotnet tools/Lattice.PerfHarness/bin/Release/net10.0/Lattice.PerfHarness.dll \
+            "$APPHOST" "$HOSTS" "$TASKS" "$MODE" "$OUTPUT" "${extra[@]}" \
+            2>&1 | tee ../artifacts/harness.log
+      - name: Upload measurements, raw data, logs and source provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ matrix.rid }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/**
+          if-no-files-found: warn
