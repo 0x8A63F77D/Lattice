@@ -29,6 +29,11 @@ The preferences include the toolchain's associated defaults, such as Windows
 Size dehydration and Speed's native sorting implementation; this experiment
 compares those publishing configurations rather than one isolated JIT switch.
 
+Native AOT rows set `TrimmerSingleWarn=false` so ILC reports individual trim and
+AOT diagnostics for dependencies that use the default warning policy. This omits
+the global `--singlewarn` flag. The warning-as-error gate and optimization flags
+remain in force.
+
 ### Stock static-profile availability
 
 The actual 10.0.15 NuGet package inventory contains **no `.mibc` files** in the

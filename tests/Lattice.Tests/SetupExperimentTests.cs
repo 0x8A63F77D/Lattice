@@ -25,6 +25,7 @@ public class SetupExperimentTests
         Assert.Equal("10.0.15", props["RuntimeFrameworkVersion"]);
         Assert.Equal(aot, bool.Parse(props["PublishAot"]));
         Assert.Equal(aot, bool.Parse(props["PublishTrimmed"]));
+        Assert.Equal(aot ? "false" : null, props.GetValueOrDefault("TrimmerSingleWarn"));
         Assert.Equal(r2r, bool.Parse(props["PublishReadyToRun"]));
         Assert.Equal(!aot, bool.Parse(props["TieredPGO"]));
         Assert.Equal(preference, props["OptimizationPreference"]);

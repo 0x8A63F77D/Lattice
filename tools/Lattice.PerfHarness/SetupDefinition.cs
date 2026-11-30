@@ -33,7 +33,7 @@ public sealed record SetupDefinition(string Id, string Description, bool NativeA
     public Dictionary<string, string> Properties()
     {
         static string Flag(bool value) => value ? "true" : "false";
-        return new()
+        var properties = new Dictionary<string, string>
         {
             ["Configuration"] = "Release",
             ["RuntimeFrameworkVersion"] = Runtime,
@@ -53,6 +53,8 @@ public sealed record SetupDefinition(string Id, string Description, bool NativeA
             ["ConcurrentGarbageCollection"] = "true",
             ["EventSourceSupport"] = "true",
         };
+        if (NativeAot) properties["TrimmerSingleWarn"] = "false";
+        return properties;
     }
 
     // The SDK's Speed default enables IlcPgoOptimize, but even a true property can
