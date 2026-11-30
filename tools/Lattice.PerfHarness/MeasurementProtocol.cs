@@ -2,7 +2,7 @@ namespace Lattice.PerfHarness;
 
 public sealed record MeasurementProtocol(int WarmupSeconds, int PollingSeconds, int? MemoryAtSeconds)
 {
-    public const string Startup = "startup-v2: separate launch by dotnet-trace; only Lattice-Startup; stop at TasksGridFirstPopulated (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.";
+    public const string Startup = "startup-v3: separate launch by dotnet-trace; only Lattice-Startup; stop at StartupSettled after both milestones (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.";
     public const string SteadyState = "steady-state-v2: fresh direct apphost launch; no startup trace/provider; Process memory/CPU sampling each second; 30 s polling warmup, not idle; dotnet-counters EventCounters/System.Runtime attachment adds unquantified overhead; visible Tasks page.";
     public const string ScalingSteadyState = "scaling-steady-state-v1: fresh direct apphost launch; no startup trace/provider; 10 s polling warmup then 30 s EventCounters at 1 s intervals; visible Tasks page; initial get_state peak unavailable.";
 
@@ -19,7 +19,7 @@ public sealed record MeasurementProtocol(int WarmupSeconds, int PollingSeconds, 
         "dotnet-trace", "collect", "--providers", "Lattice-Startup:0xffffffffffffffff:4",
         "--rundown", "false", "--buffersize", "16", "--duration", "00:00:01:00",
         "--stopping-event-provider-name", "Lattice-Startup", "--stopping-event-event-name",
-        hosts == 0 ? "ShellFirstFrame" : "TasksGridFirstPopulated",
+        hosts == 0 ? "ShellFirstFrame" : "StartupSettled",
         "--show-child-io", "--output", tracePath, "--", executable,
     ];
 }

@@ -128,15 +128,18 @@ durably flushed copy; original attributes are journaled before temporarily makin
 files replaceable and restored with their bytes. Recovery accepts case differences
 in the same Windows directory (Unix identity comparisons remain case-sensitive).
 
-The v2 measurement protocol uses **two sequential app processes** with separate
+The startup-v3 / steady-state-v2 protocols use **two sequential app processes** with separate
 PIDs, start/end timestamps and protocol strings in `result.json` (schema 2):
 
 - `dotnet-trace` launches the app with the `Lattice-Startup` provider enabled before
   managed execution. Reported startup times use event timestamps minus the OS process
   start time. Diagnostic startup suspension/attachment is included, so these numbers
   must be compared using the same tool versions and launch protocol.
-  The collector's stopping-event option stops at `TasksGridFirstPopulated` (or
-  `ShellFirstFrame` for zero hosts). Its 60-second duration is a failure bound.
+  The collector's stopping-event option stops at `StartupSettled`, emitted after
+  both individual milestones, or `ShellFirstFrame` for zero hosts. Tasks may populate
+  before the shell callback; stopping at Tasks alone can lose the shell event.
+  Its 60-second duration is a failure bound. Startup-v2 traces are not interchangeable
+  with startup-v3 traces; repeat comparisons with the same instrumentation/protocol.
   Only the `Lattice-Startup` provider is requested, with a 16 MB buffer and rundown
   disabled. These startup times **include dotnet-trace handshake/startup suspension
   overhead**; use them only for relative comparisons under identical tool versions.
@@ -148,8 +151,12 @@ PIDs, start/end timestamps and protocol strings in `result.json` (schema 2):
   `ShellWindow.OnOpened`. This is an animation/render-loop milestone, not confirmation
   that the OS compositor presented pixels. `TasksGridFirstPopulated` is the first
   completed Tasks row reconciliation with a nonempty collection, not a rendered grid.
-  Both events are process-wide and emit at most once; the disabled path does not
-  allocate or register a render callback. No-host runs expect no Tasks event.
+  Both events retain their own timestamps. `StartupSettled` is a third process-wide
+  one-shot event, written only after both individual writes complete. The decoder
+  requires exactly one of each event and settled after both (equal timestamps are
+  allowed at the clock's resolution, but event order must still follow both).
+  The disabled path does not allocate or register a render callback. No-host runs
+  expect only the shell event, without Tasks or settled.
 - The steady-state run launches the apphost directly, with no `dotnet-trace` and no
   startup EventPipe subscription/provider. After 30 seconds of **polling warmup**,
   sample working set and private bytes through `Process`; this is not an idle
@@ -328,11 +335,14 @@ tier (useful with a host-count matrix).
 
 The workflow checks out **product code from the requested ref** with full MinVer
 history and measurement tools from the dispatched workflow commit. It applies
-only the initial startup-event patch from commit `68b36d595c31ebb8b67d9c92154b939f821b3837`
-to the base product (or verifies that exact instrumentation is already present).
+only the pinned startup-v3 instrumentation patch to the base product (or verifies
+that exact instrumentation is already present). The two original probes originated
+in commit `68b36d595c31ebb8b67d9c92154b939f821b3837`; startup-v3 adds the settled event.
 The exact patch is tracked as `startup-events.patch` beside this README, so a
 squash merge need not retain the original local commit object. Its SHA-256 is
-recorded in provenance along with the original commit ID.
+recorded in provenance along with `instrumentationOriginCommit` and the tooling
+commit that supplies the complete patch. The origin commit alone does not identify
+the startup-v3 patch.
 It never copies current-branch product files over the base. Any patch conflict
 fails closed. Tool sources, embedded daemon fixtures and the pinned tool manifest
 are overlaid separately; no AOT/GC/trimming/publish properties change. Artifacts

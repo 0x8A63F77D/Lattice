@@ -37,7 +37,7 @@
   "startup": {
     "run": {
       "startedUtc": "2026-11-29T10:00:00Z",
-      "protocol": "startup-v2: separate launch by dotnet-trace; only Lattice-Startup; stop at TasksGridFirstPopulated (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.",
+      "protocol": "startup-v3: separate launch by dotnet-trace; only Lattice-Startup; stop at StartupSettled after both milestones (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.",
       "endedUtc": "2026-11-29T10:00:03Z",
       "processId": 101
     },

@@ -71,7 +71,7 @@ public class MeasurementProtocolTests
         string[] args = MeasurementProtocol.StartupArguments("app", "startup.nettrace", 1);
         int index = Array.IndexOf(args, "--stopping-event-event-name");
         Assert.True(index >= 0);
-        Assert.Equal("TasksGridFirstPopulated", args[index + 1]);
+        Assert.Equal("StartupSettled", args[index + 1]);
         Assert.Equal("ShellFirstFrame", MeasurementProtocol.StartupArguments("app", "trace", 0)[index + 1]);
         Assert.Contains("Lattice-Startup:0xffffffffffffffff:4", args);
         Assert.DoesNotContain("System.Runtime", string.Join(" ", args));
