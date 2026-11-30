@@ -102,7 +102,7 @@ Practical, readable, .NET-idiomatic functional style — not purity maximalism. 
 
 ### Cross-PR workflow lessons (durable; migrated from the retired SDD ledger, 2026-07-11)
 
-Longer-form lessons live in `.claude/rules/`: `engineering-lessons.md` and `codex-review-loop.md` load in every session; the framework-fact, UI-canon, test, mutation, protocol and F# files load only when matching paths are touched. They travel with the repo, so cloud sessions get them too.
+Longer-form lessons live in `.claude/rules/`: `engineering-lessons.md`, `codex-review-loop.md` and `backlog-project.md` load in every session; the framework-fact, UI-canon, test, mutation, protocol and F# files load only when matching paths are touched. They travel with the repo, so cloud sessions get them too.
 
 - Red-first + mutation falsification is mandatory on every fix and every reviewer pass; a reviewer independently repeats the falsification. False greens have been caught at every stage this discipline was applied.
 - Repeated same-class findings ⇒ restructure the invariant, don't re-patch (escalation ladder in `.claude/rules/engineering-lessons.md`; TasksOverlayPolicy's taxonomy restructure on repair round 3 is the reference case).
@@ -125,6 +125,8 @@ Longer-form lessons live in `.claude/rules/`: `engineering-lessons.md` and `code
 - Survivor adjudication is a controller judgment call: equivalent mutants exist and cannot be killed; adding assertions solely to raise the score is banned — that is false-green in a new costume.
 
 ## Milestones
+
+High-level roadmap and settled scope rulings only — live execution status, priority, and owner gates live in GitHub Project #1 (`Lattice`, see `.claude/rules/backlog-project.md`).
 
 **M1 — Protocol layer** (`Lattice.Boinc.GuiRpc`)
 Connect, frame, auth, `exchange_versions`, `get_state`, `get_cc_status`, `get_results`, `get_messages`. Strongly-typed models. Fixture-based unit tests. Acceptance: a console smoke test authenticates against a local BOINC daemon and dumps typed state. Publishable to NuGet: package metadata is staged at version 0.9.0 and `nuget-publish.yml` packs and pushes on a `guirpc-v*` tag; nothing has been published yet.

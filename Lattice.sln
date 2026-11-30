@@ -39,6 +39,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lattice.FakeDaemon", "tools
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lattice.PerfHarness", "tools\Lattice.PerfHarness\Lattice.PerfHarness.csproj", "{40F4CBBD-C019-4868-B9C8-5F77AF2EF485}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lattice.FontReadout", "tools\Lattice.FontReadout\Lattice.FontReadout.csproj", "{F0FD8D8B-50F5-4951-9244-BF5988279355}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -229,6 +231,18 @@ Global
 		{40F4CBBD-C019-4868-B9C8-5F77AF2EF485}.Release|x64.Build.0 = Release|Any CPU
 		{40F4CBBD-C019-4868-B9C8-5F77AF2EF485}.Release|x86.ActiveCfg = Release|Any CPU
 		{40F4CBBD-C019-4868-B9C8-5F77AF2EF485}.Release|x86.Build.0 = Release|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Debug|x64.Build.0 = Debug|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Debug|x86.Build.0 = Debug|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Release|x64.ActiveCfg = Release|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Release|x64.Build.0 = Release|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Release|x86.ActiveCfg = Release|Any CPU
+		{F0FD8D8B-50F5-4951-9244-BF5988279355}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -249,5 +263,6 @@ Global
 		{E36C853F-9B9A-4350-8C3E-F243578B9669} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{5AA83C9D-053A-4844-B005-40E6B300EF54} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 		{40F4CBBD-C019-4868-B9C8-5F77AF2EF485} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
+		{F0FD8D8B-50F5-4951-9244-BF5988279355} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 EndGlobal

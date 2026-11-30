@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="LabelBand.fs" />
     <Compile Include="Reconcile.fs" />
     <Compile Include="ViewSlice.fs" />
     <Compile Include="RailLayout.fs" />
