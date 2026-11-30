@@ -89,6 +89,19 @@ change is needed.
 - Self-closing tags must have NO space before the slash: send `<authorized/>`, never
   `<authorized />`. The daemon's parser is not a real XML parser; parse its output leniently.
 
+## Backlog & GitHub Project
+
+- Live execution status lives in **GitHub Project #1 (`Lattice`)** (`0x8A63F77D/projects/1`):
+  `Status` (`Todo` / `In Progress` / `Blocked on Owner` / `Done`), `Kind`, `Priority`, and
+  `Owner Gate` (`Decision` / `Visual sign-off` / `Hardware`). Do not duplicate live status in
+  plan docs or `CLAUDE.md` Milestones (plans are blueprints; `CLAUDE.md` holds roadmap rulings).
+- When starting an issue, move `Status` to `In Progress`; when waiting on an owner ruling, visual
+  sign-off, or hardware check, move `Status` to `Blocked on Owner` and set `Owner Gate`.
+- Link PRs with `Closes #<n>` (or `Refs #<n>`) and let built-in workflows transition merged/closed
+  items to `Done` — never mark `Done` before merge/close.
+- Full `gh project` workflow and fallback rules (when `project` scope is absent):
+  `.claude/rules/backlog-project.md`.
+
 ---
 
 CLAUDE.md is the authoritative full canon; this file is the review-relevant distillation.
