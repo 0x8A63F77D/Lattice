@@ -98,8 +98,12 @@ jobs:
           $toolsSha = git -C tooling rev-parse HEAD
           $probeCommit = '68b36d595c31ebb8b67d9c92154b939f821b3837'
           $patch = Join-Path $env:GITHUB_WORKSPACE 'artifacts/startup-instrumentation.patch'
-          git -C tooling diff "$probeCommit^" $probeCommit --binary --output=$patch -- src/Lattice.App
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot export startup instrumentation' }
+          # Persist the patch as a tool asset: a squash merge can make the original
+          # local probe commit unreachable even with fetch-depth: 0.
+          $patchText = [IO.File]::ReadAllText('tooling/tools/Lattice.PerfHarness/startup-events.patch').Replace("`r`n", "`n")
+          [IO.File]::WriteAllText($patch, $patchText, [Text.UTF8Encoding]::new($false))
+          $patchSha = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($patchSha -ne '1def1a6163437894368494aaa8e5489ffafb3bd8dec418cfad045e94d93ea6cc') { throw 'Startup instrumentation asset changed unexpectedly' }
           git -C measured apply --reverse --check $patch 2>$null
           $alreadyInstrumented = $LASTEXITCODE -eq 0
           if (-not $alreadyInstrumented) {
@@ -123,6 +127,7 @@ jobs:
           git -C measured diff --binary --output="$env:GITHUB_WORKSPACE/artifacts/applied-product.patch" -- src
           @{ productRef=$env:TARGET_REF; productCommit=$baseSha; toolsCommit=$toolsSha;
              instrumentationCommit=$probeCommit; instrumentationAlreadyPresent=$alreadyInstrumented;
+             instrumentationPatchSha256=$patchSha;
              description='Product from target_ref plus startup events only. Same instrumentation/protocol required for comparisons.'
           } | ConvertTo-Json | Set-Content artifacts/provenance.json -Encoding utf8
       - name: Restore pinned tools

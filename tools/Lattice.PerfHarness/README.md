@@ -325,6 +325,9 @@ The workflow checks out **product code from the requested ref** with full MinVer
 history and measurement tools from the dispatched workflow commit. It applies
 only the initial startup-event patch from commit `68b36d595c31ebb8b67d9c92154b939f821b3837`
 to the base product (or verifies that exact instrumentation is already present).
+The exact patch is tracked as `startup-events.patch` beside this README, so a
+squash merge need not retain the original local commit object. Its SHA-256 is
+recorded in provenance along with the original commit ID.
 It never copies current-branch product files over the base. Any patch conflict
 fails closed. Tool sources, embedded daemon fixtures and the pinned tool manifest
 are overlaid separately; no AOT/GC/trimming/publish properties change. Artifacts
