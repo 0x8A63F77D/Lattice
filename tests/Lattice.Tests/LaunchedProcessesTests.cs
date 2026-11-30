@@ -112,7 +112,11 @@ public sealed class LaunchedProcessesTests : IDisposable
         Process target = LongLived(executable);
         await Ready(otherPath);
         await Ready(target);
-        await LaunchedProcesses.StopAsync(executable, started);
+        // A pre-existing target is refused by production preflight. Model an older
+        // tick explicitly here: on Linux both real launches can share one 10 ms
+        // bucket, which cannot establish the temporal distinction this test needs.
+        await LaunchedProcesses.StopAsync(executable, started,
+            process => process.Id == older.Id ? started.AddSeconds(-1) : process.StartTime.ToUniversalTime());
         Assert.True(target.HasExited);
         Assert.False(older.HasExited);
         Assert.False(otherPath.HasExited);

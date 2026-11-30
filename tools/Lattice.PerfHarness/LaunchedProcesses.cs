@@ -28,14 +28,17 @@ public static class LaunchedProcesses
         }
     }
 
-    public static async Task StopAsync(string executable, DateTime startedAfterUtc)
+    public static Task StopAsync(string executable, DateTime startedAfterUtc) =>
+        StopAsync(executable, startedAfterUtc, process => process.StartTime.ToUniversalTime());
+
+    public static async Task StopAsync(string executable, DateTime startedAfterUtc, Func<Process, DateTime> startTimeUtc)
     {
         foreach (Process process in Process.GetProcesses())
         {
             using (process)
             {
                 if (!IsCandidate(() => process.HasExited ? (null, default) :
-                    (process.MainModule?.FileName, process.StartTime.ToUniversalTime()),
+                    (process.MainModule?.FileName, startTimeUtc(process)),
                     executable, startedAfterUtc, message => Console.Error.WriteLine($"PID {process.Id}: {message}"))) continue;
                 try
                 {
