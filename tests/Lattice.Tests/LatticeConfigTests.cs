@@ -10,6 +10,35 @@ public class LatticeConfigTests
         Path.Combine(Path.GetTempPath(), $"lattice-test-{Guid.NewGuid():N}", "config.json");
 
     [Fact]
+    public void Legacy_host_keeps_its_persisted_fields_and_computed_display_name()
+    {
+        string path = TempPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """
+            {"pollingIntervalSeconds":10,"hosts":[{"id":"4126741a-c0eb-489a-b16b-776b4f7a1321",
+             "name":"","address":"office-pc","port":31416,"password":"test","displayName":"old label"}]}
+            """);
+        try
+        {
+            LatticeConfig config = LatticeConfig.Load(path);
+            Assert.False(config.FullSpeedHiddenPolling);
+            Assert.Equal("office-pc", Assert.Single(config.Hosts).DisplayName);
+            config.Save(path);
+
+            using var saved = JsonDocument.Parse(File.ReadAllText(path));
+            var host = saved.RootElement.GetProperty("hosts")[0];
+            Assert.Equal("office-pc", host.GetProperty("displayName").GetString());
+            Assert.Equal("4126741a-c0eb-489a-b16b-776b4f7a1321", host.GetProperty("id").GetString());
+            Assert.Equal("test", host.GetProperty("password").GetString());
+            Assert.False(saved.RootElement.GetProperty("fullSpeedHiddenPolling").GetBoolean());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Load_returns_default_when_file_missing()
     {
         LatticeConfig config = LatticeConfig.Load(TempPath());

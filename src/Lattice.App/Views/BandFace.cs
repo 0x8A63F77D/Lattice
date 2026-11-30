@@ -112,12 +112,13 @@ internal static class FaceMetricsSource
     internal static FSharpResult<SKTypeface, string> SkTypefaceOf(GlyphTypeface face)
     {
         var platform = face.PlatformTypeface;
-        var type = platform.GetType();
-        if (type.FullName != SkiaTypefaceTypeName)
+        // The constant type and property let the trimmer retain this exact getter.
+        var skiaType = Type.GetType(SkiaTypefaceTypeName + ", Avalonia.Skia");
+        if (skiaType is null || platform.GetType() != skiaType)
             return FSharpResult<SKTypeface, string>.NewError(
-                $"platform typeface is {type.FullName}, not {SkiaTypefaceTypeName} (no Skia backend)");
+                $"platform typeface is {platform.GetType().FullName}, not {SkiaTypefaceTypeName} (no Skia backend)");
 
-        var property = type.GetProperty(SkTypefacePropertyName, BindingFlags.Public | BindingFlags.Instance);
+        var property = skiaType.GetProperty(SkTypefacePropertyName, BindingFlags.Public | BindingFlags.Instance);
         if (property?.GetValue(platform) is not SKTypeface typeface)
             return FSharpResult<SKTypeface, string>.NewError(
                 $"{SkiaTypefaceTypeName}.{SkTypefacePropertyName} is missing or null");
