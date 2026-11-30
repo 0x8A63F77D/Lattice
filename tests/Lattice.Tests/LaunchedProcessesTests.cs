@@ -183,16 +183,33 @@ public sealed class LaunchedProcessesTests : IDisposable
         string script = Path.Combine(_root, OperatingSystem.IsWindows() ? "trace.cmd" : "trace.sh");
         File.WriteAllText(script, OperatingSystem.IsWindows()
             ? $"@echo off\r\nstart \"\" /b \"{executable}\" /d /c \"echo READY&set /p LATTICE_WAIT=\"\r\n"
-            : $"\"{executable}\" -c \"printf 'READY\\n'; read value\" <&0 &\n");
+            // Save stdin before the asynchronous subshell can replace fd 0 with
+            // /dev/null. The test keeps the pipe writer open after trace exits.
+            : $"exec 3<&0\n\"{executable}\" -c 'printf \"READY %s\\n\" \"$$\"; read value' <&3 3<&- &\n");
         DateTime started = DateTime.UtcNow;
         Process trace = OperatingSystem.IsWindows() ? Start(Shell, "/d", "/c", script) : Start(Shell, script);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await trace.WaitForExitAsync(timeout.Token);
-        await Ready(trace); // child's inherited output; parent has exited already
-        Process child = Assert.Single(Process.GetProcessesByName("CleanupProbe").Where(p =>
-            string.Equals(p.MainModule?.FileName, executable, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)));
+        Assert.Equal(0, trace.ExitCode);
+        Process child;
+        if (OperatingSystem.IsWindows())
+        {
+            await Ready(trace); // child's inherited output; parent has exited already
+            child = Assert.Single(Process.GetProcessesByName("CleanupProbe").Where(p =>
+                string.Equals(p.MainModule?.FileName, executable, StringComparison.OrdinalIgnoreCase)));
+        }
+        else
+        {
+            // The child announces its PID after exec. No process-name/path guess
+            // or delay is needed to distinguish it from the exited launcher.
+            string ready = Assert.IsType<string>(await trace.StandardOutput.ReadLineAsync(timeout.Token));
+            Assert.StartsWith("READY ", ready);
+            child = Process.GetProcessById(int.Parse(ready["READY ".Length..], System.Globalization.CultureInfo.InvariantCulture));
+        }
         _owned.Add(child);
         Assert.False(child.HasExited);
+        Assert.Equal(executable, ProcessIdentityPolicy.NormalizePath(Assert.IsType<string>(child.MainModule?.FileName)),
+            ignoreCase: OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
         bool restored = false;
         await LaunchedProcesses.RestoreAfterStopAsync(executable, started, () =>
         {
