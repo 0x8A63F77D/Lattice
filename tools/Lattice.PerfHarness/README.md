@@ -17,12 +17,12 @@ inside the published directory (or macOS bundle). Launcher scripts, `dotnet Latt
 and the outer AppImage wrapper are not supported measurement targets. Other OSes have
 not yet been exercised by the phase 0 Windows acceptance run.
 
-Arguments: `<published-apphost> <0|1|10|30> <small|busy> <screening|full>
-<empty-output-directory> [start-port=39300] [messages-per-second=2]`.
+Arguments: `<published-apphost> <0|1|10|30> <200|500|1000|2250|4500|9000|small|busy|all> <screening|full|scaling>
+<empty-output-directory> [start-port=39300] [messages-per-second=2] [--hosts 0,1,10,30]`.
 
 The harness runs one loopback FakeDaemon process with N consecutive listening ports.
 All hosts use the same load and a fixed measurement password. Each small/busy host
-has 200/2000 results. Projects, applications and versions scale at one set per 100
+has 200/4500 results (`small=200`, `busy=4500`). Numeric task tiers use the same generator. Projects, applications and versions scale at one set per 100
 results; unique workunit/task names keep references consistent. The CPU-only shape
 includes each emitter's unconditional fields: workunit resource bounds/version,
 app-version CPU/flops, result plan class, active-task virtual/smoothed working set,
@@ -35,33 +35,35 @@ on the executable. `copy_file` and `optional` are absent (false).
 **Typical input-file count: 无权威数据 (no authoritative fleet distribution).**
 BOINC emits the contents of a variable-length input vector; its emitter specifies
 no typical count. Two inputs is a conservative synthetic assumption, not a claim
-about real fleets. Fidelity takes priority over a requested byte target: this
-profile does **not** meet the former 0.5/5 MB targets. Do not add references or
-padding to hit those targets. Approval of a different busy size/count is pending.
+about real fleets. Fidelity takes priority over a requested byte target. The
+small tier is about 0.22 MB. By owner ruling, busy increases to 4500 tasks to
+reach 5 MB ±10% through real workunit/result instances. No references or text
+padding were added for size. The increased row count changes grid reconciliation
+(E3) load, so these numbers cannot be compared with the former 2000-task busy tier.
 
 Source: local BOINC mirror commit `9e916855cdb9a85aecb11ce426a6784ff9a1d0d0`
 (commit date 2026-11-24, inspected 2026-11-30). All links below are immutable and
 were checked against that local checkout:
 
-- [`WORKUNIT::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1317-L1374), [`FILE_REF::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1187-L1209)
-- [`APP_VERSION::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1034-L1087), [`RESOURCE_USAGE::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L824-L860)
-- [`PROJECT::write_state`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/project.cpp#L370-L596), [`get_project_status`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/gui_rpc_server_ops.cpp#L144-L150)
-- [`RESULT::write_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/result.cpp#L340-L469), [`ACTIVE_TASK::write_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/app.cpp#L846-L937)
-- [`CLIENT_STATE::write_state_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/cs_statefile.cpp#L979-L1055) emits no `file_info`.
+- [`WORKUNIT::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1317-L1369), [`FILE_REF::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1187-L1208)
+- [`APP_VERSION::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1034-L1085), [`RESOURCE_USAGE::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L824-L860)
+- [`PROJECT::write_state`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/project.cpp#L370-L570), [`get_project_status`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/gui_rpc_server_ops.cpp#L144-L150)
+- [`RESULT::write_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/result.cpp#L340-L458), [`ACTIVE_TASK::write_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/app.cpp#L846-L924)
+- [`CLIENT_STATE::write_state_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/cs_statefile.cpp#L979-L1056) emits no `file_info`.
 
 | Metric (XML reply without framing byte) | small | busy |
 | --- | ---: | ---: |
-| UTF-8 bytes | 221,638 | 2,212,528 |
-| Elements including client_state, excluding reply wrapper | 6,122 | 61,130 |
-| project / app / app_version (each) | 2 | 20 |
-| workunit / result (each) | 200 | 2,000 |
-| active_task | 20 | 200 |
-| file_ref | 404 | 4,040 |
+| UTF-8 bytes | 221,638 | 4,977,653 |
+| Elements including client_state, excluding reply wrapper | 6,122 | 137,530 |
+| project / app / app_version (each) | 2 | 45 |
+| workunit / result (each) | 200 | 4,500 |
+| active_task | 20 | 450 |
+| file_ref | 404 | 9,090 |
 | file_info | 0 | 0 |
 | Longest text node (characters) | 34 | 34 |
 
-Regression floors are 200,000/2,000,000 bytes and 5,500/55,000 elements (roughly
-10% below these observations); they protect shape, not a 5 MB target. Text nodes
+Regression floors are 200,000 small bytes and 5,500/123,000 elements (roughly
+10% below the observed element counts); busy bytes must be 4.5–5.5 MB. Text nodes
 remain bounded at 256 characters. The previous 217,310-element busy shape used
 36,000 workunit refs with universal optional/copy flags; these were synthetic size
 inflation, not evidence about typical workunits. Raw per-tag counts are retained
@@ -71,11 +73,11 @@ results remain stable across polls.
 Each project's 100 tasks comprise 10 running (with `active_task`), 70 ready to run
 (downloaded, no `active_task`) and 20 completed/uploaded/ready to report. Global CPU
 suspension is off. `get_results` honors `active_only` by selecting tasks with an
-`active_task`, matching `CLIENT_STATE::write_tasks_gui` ([`write_tasks_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/cs_statefile.cpp#L1058-L1073)); the GuiRpc client sends the numeric flag inside `get_results`.
+`active_task`, matching `CLIENT_STATE::write_tasks_gui` ([`write_tasks_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/cs_statefile.cpp#L1058-L1074)); the GuiRpc client sends the numeric flag inside `get_results`.
 `get_statistics` supplies 90 consecutive daily records per workload project, using
 the fixture's day plus four credit fields (`PROJECT::write_statistics`); the real
 Statistics projection and chart pipeline produce six visible 90-point series for
-busy (20 histories total). Dates are fixed fixture dates, not current observations.
+busy (45 histories total). Dates are fixed fixture dates, not current observations.
 Each project has three fixture-shaped transfers with matching project URLs/names
 and project-local endpoints. This enables chart data paths; the measurement's
 default visible page is still Tasks, so this does not measure an interactive
@@ -258,3 +260,43 @@ shutdown from diagnostic-console lifetime interaction; neither is established as
 the cause. No product defect is demonstrated. This is an explicit evidence limit,
 not a diagnosis of a single-instance or product bug. The v2 protocol separates
 startup and steady-state lifetimes and refuses existing instances before launch.
+
+## Task and host scaling
+
+Numeric task tiers are `200`, `500`, `1000`, `2250`, `4500`, `9000` per host.
+Legacy `small` and `busy` are exact aliases for 200 and 4500. Normal screening/full
+runs accept any tier; `all` is valid only for scaling. Each ten tasks have one
+running, seven ready and two completed; a partial project group preserves this mix.
+
+```sh
+# Six task tiers, one host, one fresh steady-state app per tier:
+dotnet run --project tools/Lattice.PerfHarness -c Release --no-build -- <apphost> 1 all scaling artifacts/scaling-tasks
+# Host scaling at one fixed tier (implementation/test support; baseline runs later):
+dotnet run --project tools/Lattice.PerfHarness -c Release --no-build -- <apphost> 1 busy scaling artifacts/scaling-hosts --hosts 0,1,10,30
+```
+
+Scaling uses **10 seconds of polling warmup plus 30 seconds of 1-second counters**
+per point, with a fresh direct apphost and daemon, no startup trace. The two-run
+screening/full protocol is unchanged. Each point preserves its schema-3 result,
+raw counters, process samples and logs; `scaling-summary.json` joins host count,
+task count, payload bytes/elements, polling-end working set/private bytes, sampled
+steady-state GC heap max (decimal MB), summed allocation samples (bytes), actual
+counter sample count and observed collection duration. Allocation sums are limited
+to observed intervals, with the same initial partial-interval caveat as screening.
+
+**Initial connection/get_state GC peak: 无法稳定采集.** The first reply can be parsed
+before counters attach. Its heap max and allocation fields are explicitly null,
+with this reason in the summary. The post-warmup GC max is a steady-state sample,
+not the parser's transient peak; no payload-memory multiplier or first-parse latency
+is inferred from it. E1 still needs an attach-before-connect protocol or a dedicated
+memory profile. This round changes no product connection logic to manufacture a peak.
+
+Task slopes group points by host count; host slopes group by task tier. Ordinary
+least squares uses all successful points and records the actual number of points;
+fewer than three points or zero X variance yields null. Task slopes report marginal
+working-set bytes and GC-heap MB per 1000 tasks; host slopes use one host. Each point
+is one observation in increasing tier order, so slopes are exploratory and include
+grid/daemon-state effects, GC noise and diagnostic overhead. They do not establish
+a causal parsing cost. On any failed point the matrix stops, writes the partial
+summary and exits nonzero, preserving failure/journal evidence.
+

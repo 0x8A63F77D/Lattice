@@ -56,16 +56,17 @@ public class FakeDaemonTests
     // handle_get_results and client/client_msgs.cpp MESSAGE_DESCS::write (CDATA bodies).
     [Theory]
     [InlineData("small", 200_000, 200)]
-    [InlineData("busy", 2_000_000, 2000)]
+    [InlineData("busy", 5_000_000, 4500)]
     public void Workload_has_target_size_and_consistent_typed_references(string load, int bytes, int count)
     {
         Workload data = Workload.Create(load);
-        Assert.True(Encoding.UTF8.GetByteCount(data.State) >= bytes);
+        if (load == "busy") Assert.InRange(Encoding.UTF8.GetByteCount(data.State), bytes * 0.9, bytes * 1.1);
+        else Assert.True(Encoding.UTF8.GetByteCount(data.State) >= bytes);
         XElement root = RpcReplyParser.Parse(data.State);
         Assert.InRange(root.DescendantNodes().OfType<XText>().Max(text => text.Value.Length), 0, 256);
         Assert.Empty(root.Descendants("command_line"));
         Assert.Empty(root.Descendants("file_info"));
-        Assert.True(root.Descendants().Count() >= (load == "busy" ? 55_000 : 5_500));
+        Assert.True(root.Descendants().Count() >= (load == "busy" ? 123_000 : 5_500));
         Assert.Equal(new[] { 2 }, root.Descendants("workunit").Select(wu => wu.Elements("file_ref").Count()).Distinct());
         Assert.All(root.Descendants("app_version"), av =>
         {

@@ -18,7 +18,7 @@ internal static class MeasurementRun
     private const string Password = "lattice-perf";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    public static async Task RunAsync(RunOptions options, CancellationToken ct)
+    public static async Task<SteadyStateRunResult> RunAsync(RunOptions options, CancellationToken ct)
     {
         string repo = FindRepository();
         MeasurementProtocol protocol = MeasurementProtocol.ForMode(options.Mode);
@@ -71,30 +71,36 @@ internal static class MeasurementRun
             // Close the race between the initial refusal and product launch as far as
             // possible without changing the app's existing single-instance mechanism.
             RefuseExistingLattice(options.Executable);
-            stage = "launch under startup trace";
-            string tracePath = Path.Combine(output, "startup.nettrace");
-            // Stop on the milestone, flushing the nettrace BEFORE terminating the target.
-            // The 60 s duration is a failure bound, not the normal collection duration.
-            trace = new ToolProcess("dotnet", MeasurementProtocol.StartupArguments(options.Executable, tracePath, options.Hosts),
-                repo, Path.Combine(output, "startup-trace"));
-            app = await FindLaunchedAppAsync(options.Executable, trace.Process, ct);
-            DateTime startupStart = app.StartTime.ToUniversalTime();
-            int startupPid = app.Id;
-            stage = "startup trace completion";
-            using (var flush = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            StartupRunResult? startupRun = null;
+            if (options.Mode != "scaling-point")
             {
-                flush.CancelAfter(TimeSpan.FromSeconds(75));
-                await trace.WaitAsync(flush.Token);
+                stage = "launch under startup trace";
+                string tracePath = Path.Combine(output, "startup.nettrace");
+                // Stop on the milestone, flushing the nettrace BEFORE terminating the target.
+                // The 60 s duration is a failure bound, not the normal collection duration.
+                trace = new ToolProcess("dotnet", MeasurementProtocol.StartupArguments(options.Executable, tracePath, options.Hosts),
+                    repo, Path.Combine(output, "startup-trace"));
+                app = await FindLaunchedAppAsync(options.Executable, trace.Process, ct);
+                DateTime startupStart = app.StartTime.ToUniversalTime();
+                int startupPid = app.Id;
+                stage = "startup trace completion";
+                using (var flush = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    flush.CancelAfter(TimeSpan.FromSeconds(75));
+                    await trace.WaitAsync(flush.Token);
+                }
+                if (trace.Process.ExitCode != 0) throw new IOException("Startup trace failed; see startup-trace logs.");
+                StartupMeasurements startup = StartupTrace.Read(tracePath, startupPid, startupStart, options.Hosts);
+                await StopAppAsync(app);
+                app = null;
+                startupRun = new StartupRunResult(new(startupPid, startupStart, DateTimeOffset.UtcNow, MeasurementProtocol.Startup), startup);
+                await trace.DisposeAsync();
+                trace = null;
+                await daemon.DisposeAsync();
+                daemon = null;
             }
-            if (trace.Process.ExitCode != 0) throw new IOException("Startup trace failed; see startup-trace logs.");
-            StartupMeasurements startup = StartupTrace.Read(tracePath, startupPid, startupStart, options.Hosts);
-            await StopAppAsync(app);
-            app = null;
-            var startupRun = new StartupRunResult(new(startupPid, startupStart, DateTimeOffset.UtcNow, MeasurementProtocol.Startup), startup);
-            await trace.DisposeAsync();
-            trace = null;
-            await daemon.DisposeAsync();
-            daemon = null;
+
+            if (daemon is not null) { await daemon.DisposeAsync(); daemon = null; }
 
             // A fresh daemon resets its message clock, and a fresh app never enables the
             // startup provider. Only dotnet-counters attaches during the polling window.
@@ -111,7 +117,7 @@ internal static class MeasurementRun
             app = Process.GetProcessById(direct.Process.Id);
             DateTime processStart = app.StartTime.ToUniversalTime();
             int processId = app.Id;
-            Console.WriteLine($"Startup PID {startupPid} ended. Fresh steady-state PID {processId}; polling warmup {protocol.WarmupSeconds} s.");
+            Console.WriteLine($"Startup PID {startupRun?.Run.ProcessId.ToString(CultureInfo.InvariantCulture) ?? "none (scaling)"}; fresh steady-state PID {processId}; polling warmup {protocol.WarmupSeconds} s.");
             stage = "polling warmup memory";
             await DelayUntilAsync(processStart.AddSeconds(protocol.WarmupSeconds), app, daemon.Process, ct);
             MemorySample afterWarmup = Sample(app, processStart);
@@ -149,10 +155,11 @@ internal static class MeasurementRun
             }
             await StopAppAsync(app);
             app = null;
-            var steadyStateRun = new SteadyStateRunResult(new(processId, processStart, DateTimeOffset.UtcNow, MeasurementProtocol.SteadyState),
+            var steadyStateRun = new SteadyStateRunResult(new(processId, processStart, DateTimeOffset.UtcNow,
+                options.Mode == "scaling-point" ? MeasurementProtocol.ScalingSteadyState : MeasurementProtocol.SteadyState),
                 protocol.WarmupSeconds, seconds, pollingWallSeconds, afterWarmup, pollingEnd, afterOneHour, cpuSeconds,
                 cpuSeconds / pollingWallSeconds / Environment.ProcessorCount * 100, counterSummaries);
-            RunMeasurements runs = RunMeasurements.Create(startupRun, steadyStateRun);
+            RunMeasurements? runs = startupRun is null ? null : RunMeasurements.Create(startupRun, steadyStateRun);
             stage = "write result";
             await File.WriteAllTextAsync(Path.Combine(output, "process-samples.json"), JsonSerializer.Serialize(samples, JsonOptions), ct);
             string hash;
@@ -160,7 +167,7 @@ internal static class MeasurementRun
                 hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
             var result = new
             {
-                schemaVersion = 2, purpose = "Instrumented infrastructure validation, not an origin/main baseline.",
+                schemaVersion = startupRun is null ? 3 : 2, purpose = "Instrumented infrastructure validation, not an origin/main baseline.",
                 dateUtc = date, os = RuntimeInformation.OSDescription,
                 architecture = RuntimeInformation.OSArchitecture.ToString(), runtime = RuntimeInformation.FrameworkDescription,
                 logicalProcessors = Environment.ProcessorCount, options.Hosts, options.Load, options.Mode,
@@ -170,11 +177,13 @@ internal static class MeasurementRun
                 publishDirectoryBytes = Directory.EnumerateFiles(Path.GetDirectoryName(options.Executable)!, "*", SearchOption.AllDirectories)
                     .Sum(p => new FileInfo(p).Length),
                 getStateBytes = Encoding.UTF8.GetByteCount(workload.State),
-                startup = runs.Startup, steadyState = runs.SteadyState,
-                rawFiles = new[] { "startup.nettrace", "counters.json", "process-samples.json" },
+                startup = runs?.Startup, steadyState = steadyStateRun,
+                rawFiles = startupRun is null ? new[] { "counters.json", "process-samples.json" }
+                    : new[] { "startup.nettrace", "counters.json", "process-samples.json" },
             };
             await File.WriteAllTextAsync(Path.Combine(output, "result.json"), JsonSerializer.Serialize(result, JsonOptions), ct);
             Console.WriteLine($"Wrote {Path.Combine(output, "result.json")}");
+            return steadyStateRun;
         }
         catch (Exception ex)
         {

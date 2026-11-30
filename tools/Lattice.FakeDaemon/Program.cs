@@ -4,7 +4,7 @@ using Lattice.FakeDaemon;
 
 if (args.Length is < 3 or > 5)
 {
-    Console.Error.WriteLine("Usage: Lattice.FakeDaemon <start-port> <hosts> <small|busy> [password] [messages-per-second]");
+    Console.Error.WriteLine("Usage: Lattice.FakeDaemon <start-port> <hosts> <200|500|1000|2250|4500|9000|small|busy> [password] [messages-per-second]");
     return 1;
 }
 try

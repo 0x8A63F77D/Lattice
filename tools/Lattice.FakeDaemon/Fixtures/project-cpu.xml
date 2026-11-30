@@ -1,6 +1,6 @@
 <!-- Synthetic CPU-only project, not captured host data.
      PROJECT::write_state(gui_rpc=true), optional flags/GUI URLs/backoffs absent.
-     https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/project.cpp#L370-L605 -->
+     https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/project.cpp#L370-L570 -->
 <project>
   <master_url>https://fake.invalid/</master_url>
   <project_name>Synthetic project</project_name>

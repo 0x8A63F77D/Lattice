@@ -21,7 +21,7 @@ public class FakeDaemonStatisticsTests
         await client.ConnectAsync("127.0.0.1", port, timeout.Token);
         var histories = StatisticsProjection.FromProjects(await client.GetProjectStatusAsync(timeout.Token),
             await client.GetStatisticsAsync(timeout.Token));
-        Assert.Equal(20, histories.Count);
+        Assert.Equal(45, histories.Count);
         var all = ListModule.OfSeq(histories);
         var visible = StatisticsChart.partition(all).Chips;
         var colors = SeriesColors.allocate(visible.Select(p => new SeriesKey(p.MasterUrl, p.Ordinal)), SeriesColors.empty);

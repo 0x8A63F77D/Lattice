@@ -12,14 +12,22 @@ public sealed record Workload(string State, string Results, string Projects)
     public string ActiveResults { get; init; } = "";
     public string Status { get; init; } = "";
 
+    public static IReadOnlyList<int> TaskTiers { get; } = Array.AsReadOnly(new[] { 200, 500, 1000, 2250, 4500, 9000 });
+
+    public static int TaskCount(string load) => load switch
+    {
+        "small" or "200" => 200,
+        "500" => 500,
+        "1000" => 1000,
+        "2250" => 2250,
+        "busy" or "4500" => 4500,
+        "9000" => 9000,
+        _ => throw new ArgumentException("Tasks must be 200, 500, 1000, 2250, 4500, 9000, small or busy.", nameof(load)),
+    };
+
     public static Workload Create(string load)
     {
-        int count = load switch
-        {
-            "small" => 200,
-            "busy" => 2000,
-            _ => throw new ArgumentException("Load must be small or busy.", nameof(load)),
-        };
+        int count = TaskCount(load);
         XElement template = XElement.Parse(Fixture("get_state")).Element("client_state")!;
         XElement resultTemplate = XElement.Parse(Fixture("get_results")).Element("results")!.Element("result")!;
         // Unconditional fields from BOINC mirror 9e916855's RESULT/ACTIVE_TASK GUI emitters.
@@ -36,7 +44,7 @@ public sealed record Workload(string State, string Results, string Projects)
         var transfers = new XElement("file_transfers");
         XElement status = XElement.Parse(Fixture("get_cc_status")).Element("cc_status")!;
         status.SetElementValue("task_suspend_reason", 0);
-        for (int group = 0; group < count / 100; group++)
+        for (int group = 0; group < (count + 99) / 100; group++)
         {
             string url = $"https://fake-{group:D2}.invalid/";
             string appName = $"fake_app_{group:D2}";
@@ -66,7 +74,7 @@ public sealed record Workload(string State, string Results, string Projects)
             version.Add(FileRef($"app_{group:D2}", "application", mainProgram: true),
                 FileRef($"lib_{group:D2}", "library"));
             state.Add(version);
-            for (int item = 0; item < 100; item++)
+            for (int item = 0; item < Math.Min(100, count - group * 100); item++)
             {
                 string name = $"fake_wu_{group:D2}_{item:D3}";
                 var workunit = new XElement(template.Element("workunit")!);
@@ -88,8 +96,8 @@ public sealed record Workload(string State, string Results, string Projects)
                 // Fixed future deadline keeps the synthetic fixture independent of wall-clock time.
                 result.SetElementValue("report_deadline", 4_000_000_000L);
                 // Ten running, seventy queued, twenty uploaded/ready-to-report per project.
-                if (item >= 10) result.Element("active_task")!.Remove();
-                if (item >= 80)
+                if (item % 10 != 0) result.Element("active_task")!.Remove();
+                if (item % 10 >= 8)
                 {
                     result.SetElementValue("state", 5);
                     result.SetElementValue("final_cpu_time", 12000);
