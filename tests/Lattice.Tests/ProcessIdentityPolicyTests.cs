@@ -65,6 +65,39 @@ public class ProcessIdentityPolicyTests
     }
 
     [Fact]
+    public void Normalization_resolves_aliases_in_a_link_targets_parent_path()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "Lattice.Path.Tests", Guid.NewGuid().ToString("N"));
+        string physical = Path.Combine(root, "physical");
+        string alias = Path.Combine(root, "alias");
+        Directory.CreateDirectory(Path.Combine(physical, "real"));
+        Directory.CreateDirectory(Path.Combine(alias, "real"));
+        try
+        {
+            // Model /var -> /private/var and a link whose absolute target uses /var.
+            (bool, FileSystemInfo?) ReadLink(string path) => path == alias
+                ? (true, new DirectoryInfo(physical))
+                : path == Path.Combine(physical, "shortcut")
+                ? (true, new DirectoryInfo(Path.Combine(alias, "real"))) : (false, null);
+            string expected = Path.Combine(physical, "real", "target");
+            Assert.Equal(expected, ProcessIdentityPolicy.NormalizePath(Path.Combine(alias, "shortcut", "target"), ReadLink));
+            Assert.Equal(expected, ProcessIdentityPolicy.NormalizePath(expected, ReadLink));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void Normalization_rejects_cycles_in_link_target_parent_resolution()
+    {
+        string root = Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar);
+        Assert.Null(ProcessIdentityPolicy.NormalizePath(Path.Combine(root, "target"),
+            part => part == root ? (true, new DirectoryInfo(root)) : (false, null)));
+    }
+
+    [Fact]
     public void Normalization_resolves_parent_directory_links()
     {
         string root = Path.Combine(Path.GetTempPath(), "Lattice.Path.Tests", Guid.NewGuid().ToString("N"));
