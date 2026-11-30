@@ -45,6 +45,38 @@ public sealed class LaunchedProcessesTests : IDisposable
         ? Start(executable, "/d", "/c", "echo READY&set /p LATTICE_WAIT=")
         : Start(executable, "-c", "printf 'READY\\n'; read value");
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unresolved_path_is_not_killed_and_preserves_journal(bool targetPath)
+    {
+        string executable = CopyShell("unresolved");
+        Process target = LongLived(executable);
+        await Ready(target);
+        string config = Path.Combine(_root, "config");
+        string backup = Path.Combine(_root, "journal");
+        Directory.CreateDirectory(config);
+        string path = Path.Combine(config, "config.json");
+        File.WriteAllText(path, "original");
+        var isolation = ConfigIsolation.Begin(config, backup);
+        File.WriteAllText(path, "measurement");
+        string alias = Path.Combine(_root, "alias");
+        string? Normalize(string value) => value == alias
+            ? targetPath ? null : executable
+            : value == executable
+            ? ProcessIdentityPolicy.NormalizePath(value, part => part == executable ? (true, null) : (false, null))
+            : ProcessIdentityPolicy.NormalizePath(value);
+        int restores = 0;
+        await Assert.ThrowsAsync<IOException>(() => LaunchedProcesses.RestoreAfterStopAsync(alias, DateTime.MinValue,
+            () => { restores++; isolation.Dispose(); },
+            () => LaunchedProcesses.StopAsync(alias, DateTime.MinValue, p => p.StartTime.ToUniversalTime(), Normalize)));
+        Assert.False(target.HasExited);
+        Assert.Equal(0, restores);
+        Assert.True(File.Exists(Path.Combine(backup, "ready.json")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(backup, "config.json")));
+        Assert.Equal("measurement", File.ReadAllText(path));
+    }
+
     [Fact]
     public async Task Failed_stop_preserves_journal_and_next_start_recovers_without_overwriting_originals()
     {

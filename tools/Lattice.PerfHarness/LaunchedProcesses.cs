@@ -10,13 +10,13 @@ public static class LaunchedProcesses
     public static TimeSpan StartPrecision => OperatingSystem.IsLinux() ? TimeSpan.FromMilliseconds(10) : TimeSpan.Zero;
 
     public static bool IsCandidate(Func<(string? Path, DateTime Start)> inspect, string executable,
-        DateTime? startedAfterUtc, Action<string> log)
+        DateTime? startedAfterUtc, Action<string> log, Func<string, string?>? normalize = null)
     {
         try
         {
             var identity = inspect();
             return ProcessIdentityPolicy.Matches(executable, identity.Path,
-                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(), ProcessIdentityPolicy.NormalizePath)
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(), normalize ?? ProcessIdentityPolicy.NormalizePath)
                 && (startedAfterUtc is null || ProcessIdentityPolicy.StartedDuringRun(identity.Start, startedAfterUtc.Value, StartPrecision));
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -31,15 +31,25 @@ public static class LaunchedProcesses
     public static Task StopAsync(string executable, DateTime startedAfterUtc) =>
         StopAsync(executable, startedAfterUtc, process => process.StartTime.ToUniversalTime());
 
-    public static async Task StopAsync(string executable, DateTime startedAfterUtc, Func<Process, DateTime> startTimeUtc)
+    public static async Task StopAsync(string executable, DateTime startedAfterUtc, Func<Process, DateTime> startTimeUtc, Func<string, string?>? normalize = null)
     {
+        normalize ??= ProcessIdentityPolicy.NormalizePath;
+        bool unresolvedPath = false;
+        string? NormalizeForCleanup(string path)
+        {
+            string? resolved = normalize(path);
+            if (resolved is null) unresolvedPath = true;
+            return resolved;
+        }
+        if (NormalizeForCleanup(executable) is null)
+            throw new IOException("Cannot resolve target path; original configuration remains journaled.");
         foreach (Process process in Process.GetProcesses())
         {
             using (process)
             {
                 if (!IsCandidate(() => process.HasExited ? (null, default) :
                     (process.MainModule?.FileName, startTimeUtc(process)),
-                    executable, startedAfterUtc, message => Console.Error.WriteLine($"PID {process.Id}: {message}"))) continue;
+                    executable, startedAfterUtc, message => Console.Error.WriteLine($"PID {process.Id}: {message}"), NormalizeForCleanup)) continue;
                 try
                 {
                     process.Kill(entireProcessTree: true);
@@ -53,6 +63,9 @@ public static class LaunchedProcesses
                 }
             }
         }
+        // An unmatched unresolved path could still name a writer. Do not restore
+        // configuration until its identity can be established on a later recovery.
+        if (unresolvedPath) throw new IOException("Cannot resolve a process path; original configuration remains journaled.");
     }
 
     public static async Task RestoreAfterStopAsync(string executable, DateTime startedAfterUtc, Action restore,

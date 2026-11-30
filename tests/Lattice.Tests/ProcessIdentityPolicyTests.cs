@@ -5,6 +5,35 @@ namespace Lattice.Tests;
 
 public class ProcessIdentityPolicyTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unresolved_or_deleted_link_target_cannot_match_even_itself(bool deletedTarget)
+    {
+        string path = Path.GetFullPath("dangling-target");
+        string? Normalize(string value) => ProcessIdentityPolicy.NormalizePath(value,
+            part => part == path ? (true, deletedTarget ? new FileInfo(path + ".missing") : null) : (false, null));
+        Assert.Null(Normalize(path));
+        Assert.False(ProcessIdentityPolicy.Matches(path, path, false, Normalize));
+    }
+
+    [Fact]
+    public void Unknown_normalized_paths_never_match()
+    {
+        Assert.False(ProcessIdentityPolicy.Matches("target", "target", false, _ => null));
+        Assert.False(ProcessIdentityPolicy.Matches("target", "candidate", false,
+            p => p == "target" ? p : null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unreadable_link_resolution_is_unknown_identity(bool denied)
+    {
+        Assert.Null(ProcessIdentityPolicy.NormalizePath("target", _ =>
+            throw (denied ? new UnauthorizedAccessException("denied") : new IOException("unresolvable"))));
+    }
+
     [Fact]
     public void Protected_process_is_logged_and_does_not_prevent_matching_the_next_candidate()
     {

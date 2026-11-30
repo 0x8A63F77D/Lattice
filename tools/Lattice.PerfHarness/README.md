@@ -113,7 +113,10 @@ path and creation time after this run began**, including when the target handle
 was never discovered or the trace parent already exited. Paths resolve parent/leaf symlinks (including macOS /var and /tmp); Windows and macOS comparisons ignore case. Linux permits 10 ms before the recorded launch time for USER_HZ start-time rounding. Preflight refuses any existing Lattice/held instance lock, so the tolerance does not admit pre-run targets; do not start another instance during a run. Protected processes whose identity cannot be read are logged and skipped; failure to kill an identified target still preserves the journal. Older instances and
 same-named executables at different paths are excluded. Orphans are killed before
 draining inherited log pipes, and checked again before restoring originals. A
-cleanup/inspection failure leaves the recovery journal intact instead of restoring
+Dangling links, deleted link targets, and failed path resolution are unknown
+identities: they never match and are never killed. Cleanup preserves the journal
+if either the target path or a discovered process path cannot be resolved.
+A cleanup/inspection failure leaves the recovery journal intact instead of restoring
 files while a possible writer remains. If the harness is killed,
 first exit any remaining Lattice process; the next harness run automatically restores
 the old journal **before** taking a fresh backup. Interrupted restoration is repeatable;
