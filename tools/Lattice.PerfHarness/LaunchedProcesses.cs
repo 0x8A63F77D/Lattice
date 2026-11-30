@@ -4,18 +4,41 @@ namespace Lattice.PerfHarness;
 
 public static class LaunchedProcesses
 {
+    // Linux starttime is expressed in USER_HZ ticks (normally 100 Hz). The
+    // preflight refuses existing targets; this allowance can therefore only admit
+    // a just-launched target, provided no user starts another app during the run.
+    public static TimeSpan StartPrecision => OperatingSystem.IsLinux() ? TimeSpan.FromMilliseconds(10) : TimeSpan.Zero;
+
+    public static bool IsCandidate(Func<(string? Path, DateTime Start)> inspect, string executable,
+        DateTime? startedAfterUtc, Action<string> log)
+    {
+        try
+        {
+            var identity = inspect();
+            return ProcessIdentityPolicy.Matches(executable, identity.Path,
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(), ProcessIdentityPolicy.NormalizePath)
+                && (startedAfterUtc is null || ProcessIdentityPolicy.StartedDuringRun(identity.Start, startedAfterUtc.Value, StartPrecision));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Protected unrelated processes are not evidence of a live target.
+            // A positively identified target's kill failure still fails closed below.
+            log($"Skipped uninspectable process: {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
+    }
+
     public static async Task StopAsync(string executable, DateTime startedAfterUtc)
     {
-        string target = Path.GetFullPath(executable);
-        foreach (Process process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target)))
+        foreach (Process process in Process.GetProcesses())
         {
             using (process)
             {
+                if (!IsCandidate(() => process.HasExited ? (null, default) :
+                    (process.MainModule?.FileName, process.StartTime.ToUniversalTime()),
+                    executable, startedAfterUtc, message => Console.Error.WriteLine($"PID {process.Id}: {message}"))) continue;
                 try
                 {
-                    if (process.HasExited || process.StartTime.ToUniversalTime() < startedAfterUtc) continue;
-                    if (!string.Equals(process.MainModule?.FileName, target,
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) continue;
                     process.Kill(entireProcessTree: true);
                     await process.WaitForExitAsync(CancellationToken.None);
                 }

@@ -84,7 +84,7 @@ under `<temp>/Lattice.PerfHarness-<config-path-hash>/originals`, printed at laun
 The journal's `ready.json` is committed only after both backups are complete.
 `finally` stops all collectors, then unconditionally scans by executable **full
 path and creation time after this run began**, including when the target handle
-was never discovered or the trace parent already exited. Older instances and
+was never discovered or the trace parent already exited. Paths resolve parent/leaf symlinks (including macOS /var and /tmp); Windows and macOS comparisons ignore case. Linux permits 10 ms before the recorded launch time for USER_HZ start-time rounding. Preflight refuses any existing Lattice/held instance lock, so the tolerance does not admit pre-run targets; do not start another instance during a run. Protected processes whose identity cannot be read are logged and skipped; failure to kill an identified target still preserves the journal. Older instances and
 same-named executables at different paths are excluded. Orphans are killed before
 draining inherited log pipes, and checked again before restoring originals. A
 cleanup/inspection failure leaves the recovery journal intact instead of restoring

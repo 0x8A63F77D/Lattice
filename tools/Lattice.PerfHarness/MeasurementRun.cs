@@ -257,15 +257,16 @@ internal static class MeasurementRun
     private static async Task<Process> FindLaunchedAppAsync(string executable, Process trace, CancellationToken ct)
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(60);
-        string name = Path.GetFileNameWithoutExtension(executable);
+        DateTime started = trace.StartTime.ToUniversalTime();
         while (DateTime.UtcNow < deadline)
         {
-            foreach (Process candidate in Process.GetProcessesByName(name))
+            foreach (Process candidate in Process.GetProcesses())
             {
                 try
                 {
-                    if (!candidate.HasExited && string.Equals(candidate.MainModule?.FileName, executable,
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    if (!candidate.HasExited && LaunchedProcesses.IsCandidate(
+                        () => (candidate.MainModule?.FileName, candidate.StartTime.ToUniversalTime()),
+                        executable, started, message => Console.Error.WriteLine($"PID {candidate.Id}: {message}")))
                         return candidate;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
