@@ -32,9 +32,21 @@ public sealed record RunMeasurements(StartupRunResult Startup, SteadyStateRunRes
 {
     public static RunMeasurements Create(StartupRunResult startup, SteadyStateRunResult steadyState)
     {
-        if (startup.Run.ProcessId == steadyState.Run.ProcessId
-            || startup.Run.EndedUtc > steadyState.Run.StartedUtc)
+        Validate(startup.Run, MeasurementProtocol.Startup);
+        Validate(steadyState.Run, MeasurementProtocol.SteadyState);
+        // UTC can step backwards between two sequential launches. Allow at most
+        // one second for distinct PIDs; never tolerate overlapping same-PID runs.
+        bool overlap = startup.Run.StartedUtc <= steadyState.Run.EndedUtc
+            && steadyState.Run.StartedUtc <= startup.Run.EndedUtc;
+        if ((startup.Run.ProcessId == steadyState.Run.ProcessId && overlap)
+            || startup.Run.EndedUtc - steadyState.Run.StartedUtc > TimeSpan.FromSeconds(1))
             throw new InvalidDataException("Startup and steady-state measurements must come from separate sequential processes.");
         return new(startup, steadyState);
+    }
+
+    private static void Validate(RunIdentity run, string protocol)
+    {
+        if (run.ProcessId <= 0 || run.EndedUtc < run.StartedUtc || run.Protocol != protocol)
+            throw new InvalidDataException("Invalid run PID, start/end interval or measurement protocol.");
     }
 }

@@ -157,7 +157,7 @@ fixture**, not measured performance or an issue baseline. The sibling counters
 fixture exercises display units, zero values and unrelated-provider filtering.
 Real `startup` measurements belong exclusively to the startup PID;
 `steadyState` contains the other PID's warmup/polling/hour memory and counters.
-Overlapping runs or reuse of the same PID fail result assembly. Do not compare
+Result assembly validates positive PIDs, start <= end, and the exact protocol for each run. The same PID is accepted only for disjoint intervals (OS PID reuse); the same actual process has the same OS creation timestamp and thus overlapping intervals, so it remains rejected. For distinct PIDs, sequential launch timestamps allow at most one second of UTC rollback; larger overlap is rejected. A clock discontinuity that reverses a run itself is invalid. Do not compare
 v1 single-process numbers directly to v2 numbers.
 
 ## Native AOT measurement limits (AOT 测量限制)

@@ -6,6 +6,53 @@ namespace Lattice.Tests;
 
 public class MeasurementProtocolTests
 {
+    private static RunMeasurements Fixture() => JsonSerializer.Deserialize<RunMeasurements>(File.ReadAllText(
+        Path.Combine(AppContext.BaseDirectory, "fixtures", "perf", "result-runs.json")), JsonOptions)!;
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    [InlineData(true, 2)]
+    [InlineData(true, 3)]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(false, 2)]
+    [InlineData(false, 3)]
+    public void Invalid_identity_is_rejected_for_each_run(bool startup, int defect)
+    {
+        var runs = Fixture();
+        void Reject(Func<RunIdentity, RunIdentity> change) => Assert.Throws<InvalidDataException>(() =>
+            RunMeasurements.Create(startup ? runs.Startup with { Run = change(runs.Startup.Run) } : runs.Startup,
+                startup ? runs.SteadyState : runs.SteadyState with { Run = change(runs.SteadyState.Run) }));
+        Reject(r => defect switch
+        {
+            0 => r with { ProcessId = 0 },
+            1 => r with { ProcessId = -1 },
+            2 => r with { EndedUtc = r.StartedUtc.AddTicks(-1) },
+            _ => r with { Protocol = startup ? MeasurementProtocol.SteadyState : MeasurementProtocol.Startup },
+        });
+    }
+
+    [Fact]
+    public void Reused_pid_with_disjoint_intervals_is_accepted_but_overlap_is_rejected()
+    {
+        var runs = Fixture();
+        var reused = runs.SteadyState with { Run = runs.SteadyState.Run with { ProcessId = runs.Startup.Run.ProcessId } };
+        Assert.NotNull(RunMeasurements.Create(runs.Startup, reused));
+        Assert.Throws<InvalidDataException>(() => RunMeasurements.Create(runs.Startup,
+            reused with { Run = reused.Run with { StartedUtc = runs.Startup.Run.EndedUtc.AddTicks(-1) } }));
+    }
+
+    [Fact]
+    public void Distinct_pids_allow_small_clock_step_but_reject_real_overlap()
+    {
+        var runs = Fixture();
+        Assert.NotNull(RunMeasurements.Create(runs.Startup, runs.SteadyState with
+            { Run = runs.SteadyState.Run with { StartedUtc = runs.Startup.Run.EndedUtc.AddMilliseconds(-1) } }));
+        Assert.Throws<InvalidDataException>(() => RunMeasurements.Create(runs.Startup, runs.SteadyState with
+            { Run = runs.SteadyState.Run with { StartedUtc = runs.Startup.Run.EndedUtc.AddSeconds(-2) } }));
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -47,7 +94,7 @@ public class MeasurementProtocolTests
         Assert.Equal(30, validated.SteadyState.AfterWarmup.SecondsFromStart);
         Assert.Equal(150, validated.SteadyState.PollingEnd.SecondsFromStart);
         Assert.Null(validated.SteadyState.AfterOneHour);
-        Assert.Throws<InvalidDataException>(() => RunMeasurements.Create(runs.Startup,
+        Assert.NotNull(RunMeasurements.Create(runs.Startup,
             runs.SteadyState with { Run = runs.SteadyState.Run with { ProcessId = 101 } }));
         Assert.Throws<InvalidDataException>(() => RunMeasurements.Create(runs.Startup,
             runs.SteadyState with { Run = runs.SteadyState.Run with { StartedUtc = runs.Startup.Run.StartedUtc } }));
