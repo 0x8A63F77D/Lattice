@@ -55,18 +55,18 @@ public class FakeDaemonTests
     // Existing canned shapes mirror client/gui_rpc_server_ops.cpp's handle_get_state /
     // handle_get_results and client/client_msgs.cpp MESSAGE_DESCS::write (CDATA bodies).
     [Theory]
-    [InlineData("small", 500_000, 200)]
-    [InlineData("busy", 5_000_000, 2000)]
+    [InlineData("small", 200_000, 200)]
+    [InlineData("busy", 2_000_000, 2000)]
     public void Workload_has_target_size_and_consistent_typed_references(string load, int bytes, int count)
     {
         Workload data = Workload.Create(load);
-        Assert.InRange(Encoding.UTF8.GetByteCount(data.State), bytes * 0.9, bytes * 1.1);
+        Assert.True(Encoding.UTF8.GetByteCount(data.State) >= bytes);
         XElement root = RpcReplyParser.Parse(data.State);
         Assert.InRange(root.DescendantNodes().OfType<XText>().Max(text => text.Value.Length), 0, 256);
         Assert.Empty(root.Descendants("command_line"));
         Assert.Empty(root.Descendants("file_info"));
-        Assert.True(root.Descendants().Count() >= (load == "busy" ? 150_000 : 15_000));
-        Assert.Equal(new[] { 18 }, root.Descendants("workunit").Select(wu => wu.Elements("file_ref").Count()).Distinct());
+        Assert.True(root.Descendants().Count() >= (load == "busy" ? 55_000 : 5_500));
+        Assert.Equal(new[] { 2 }, root.Descendants("workunit").Select(wu => wu.Elements("file_ref").Count()).Distinct());
         Assert.All(root.Descendants("app_version"), av =>
         {
             Assert.Equal(2, av.Elements("file_ref").Count());
@@ -95,6 +95,29 @@ public class FakeDaemonTests
         Assert.Equal(state.Projects.Select(p => p.MasterUrl),
             RpcReplyParser.Parse(data.Projects).Element("projects")!.Elements("project")
                 .Select(p => (string)p.Element("master_url")!));
+    }
+
+    [Theory]
+    [InlineData("workunit", "version_num,rsc_fpops_bound,rsc_memory_bound,rsc_disk_bound")]
+    [InlineData("app", "non_cpu_intensive")]
+    [InlineData("app_version", "avg_ncpus,flops")]
+    [InlineData("result", "plan_class")]
+    [InlineData("active_task", "virtual_size,working_set_size_smoothed,progress_rate")]
+    [InlineData("project", "symstore,user_name,team_name,host_venue,email_hash,cross_project_id,external_cpid,cpid_time,user_create_time,rpc_seqno,userid,teamid,hostid,host_create_time,nrpc_failures,master_fetch_failures,min_rpc_time,next_rpc_time,rec,rec_time,disk_usage,disk_share,desired_disk_usage,duration_correction_factor,sched_rpc_pending,send_time_stats_log,send_job_log,njobs_success,njobs_error,elapsed_time,last_rpc_time,rsc_backoff_time,rsc_backoff_interval,sched_priority,project_files_downloaded_time,project_dir")]
+    public void Synthetic_CPU_profile_includes_upstream_unconditional_fields(string container, string fields)
+    {
+        // BOINC mirror 9e916855cdb9a85aecb11ce426a6784ff9a1d0d0 emitters; see README permalinks.
+        Workload workload = Workload.Create("small");
+        XElement root = XElement.Parse(container == "project" ? workload.Projects : workload.State);
+        Assert.All(root.Descendants(container), e =>
+        {
+            foreach (string field in fields.Split(',')) Assert.NotNull(e.Element(field));
+        });
+        Assert.All(root.Descendants("workunit").Elements("file_ref"), reference =>
+        {
+            Assert.Null(reference.Element("optional"));
+            Assert.Null(reference.Element("copy_file"));
+        });
     }
 
     [Fact]

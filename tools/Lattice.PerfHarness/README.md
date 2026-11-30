@@ -22,32 +22,56 @@ Arguments: `<published-apphost> <0|1|10|30> <small|busy> <screening|full>
 
 The harness runs one loopback FakeDaemon process with N consecutive listening ports.
 All hosts use the same load and a fixed measurement password. Each small/busy host
-has 200/2000 results and about 0.5/5 decimal MB of `get_state` XML. Projects,
-applications and versions scale at one set per 100 results; unique workunit/task
-names keep all references consistent. Each workunit has 18 input `file_ref`s;
-each app version has an executable and a library reference. Each reference has a
-short `file_name`/`open_name`, `copy_file`, and (for inputs) `optional`; only the
-executable has `main_program`. Counts control size, with no long text padding.
-These are synthetic file counts, not an observed fleet distribution. Shapes come
-from the protocol test fixtures and BOINC's emitter. Results are
-stable across polls; messages grow at the requested rate. This is a reproducible
-synthetic workload, not a claim about the distribution of a real BOINC fleet.
-BOINC `get_state` does not contain `file_info`: see
-[`CLIENT_STATE::write_state_gui`, cs_statefile.cpp lines 952–1025](https://github.com/BOINC/boinc/blob/master/client/cs_statefile.cpp#L952-L1025).
-References are emitted by `APP_VERSION::write` and `WORKUNIT::write` through
-[`FILE_REF::write`, client_types.cpp lines 1134–1153](https://github.com/BOINC/boinc/blob/master/client/client_types.cpp#L1134-L1153)
-(source checked 2026-11-29). Measured small/busy state replies are 512,022/5,116,368
-UTF-8 bytes, 21,740/217,310 elements (excluding the reply wrapper), with maximum text
-length 34. Tests require 15,000/150,000 elements, below those measured counts, and
-text nodes no longer than 256 characters. Both sizes are within ±10% of 0.5/5 MB.
-There are 3,604/36,040 `file_ref`s and zero `file_info`s. The original 150,000
-busy-element floor remains conservative after introducing the mixed task states.
+has 200/2000 results. Projects, applications and versions scale at one set per 100
+results; unique workunit/task names keep references consistent. The CPU-only shape
+includes each emitter's unconditional fields: workunit resource bounds/version,
+app-version CPU/flops, result plan class, active-task virtual/smoothed working set,
+and the full GUI project-state fields (also used by `get_project_status`). Optional
+flags, GPU fields, graphics URLs and nonempty command lines are absent for this
+synthetic profile. Every workunit has two required inputs; app versions have an
+executable and library. References have file/open names, with `main_program` only
+on the executable. `copy_file` and `optional` are absent (false).
+
+**Typical input-file count: 无权威数据 (no authoritative fleet distribution).**
+BOINC emits the contents of a variable-length input vector; its emitter specifies
+no typical count. Two inputs is a conservative synthetic assumption, not a claim
+about real fleets. Fidelity takes priority over a requested byte target: this
+profile does **not** meet the former 0.5/5 MB targets. Do not add references or
+padding to hit those targets. Approval of a different busy size/count is pending.
+
+Source: local BOINC mirror commit `9e916855cdb9a85aecb11ce426a6784ff9a1d0d0`
+(commit date 2026-11-24, inspected 2026-11-30). All links below are immutable and
+were checked against that local checkout:
+
+- [`WORKUNIT::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1317-L1374), [`FILE_REF::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1187-L1209)
+- [`APP_VERSION::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L1034-L1087), [`RESOURCE_USAGE::write`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/client_types.cpp#L824-L860)
+- [`PROJECT::write_state`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/project.cpp#L370-L596), [`get_project_status`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/gui_rpc_server_ops.cpp#L144-L150)
+- [`RESULT::write_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/result.cpp#L340-L469), [`ACTIVE_TASK::write_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/app.cpp#L846-L937)
+- [`CLIENT_STATE::write_state_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/cs_statefile.cpp#L979-L1055) emits no `file_info`.
+
+| Metric (XML reply without framing byte) | small | busy |
+| --- | ---: | ---: |
+| UTF-8 bytes | 221,638 | 2,212,528 |
+| Elements including client_state, excluding reply wrapper | 6,122 | 61,130 |
+| project / app / app_version (each) | 2 | 20 |
+| workunit / result (each) | 200 | 2,000 |
+| active_task | 20 | 200 |
+| file_ref | 404 | 4,040 |
+| file_info | 0 | 0 |
+| Longest text node (characters) | 34 | 34 |
+
+Regression floors are 200,000/2,000,000 bytes and 5,500/55,000 elements (roughly
+10% below these observations); they protect shape, not a 5 MB target. Text nodes
+remain bounded at 256 characters. The previous 217,310-element busy shape used
+36,000 workunit refs with universal optional/copy flags; these were synthetic size
+inflation, not evidence about typical workunits. Raw per-tag counts are retained
+with the phase 0 acceptance evidence. Messages grow at the configured rate while
+results remain stable across polls.
 
 Each project's 100 tasks comprise 10 running (with `active_task`), 70 ready to run
 (downloaded, no `active_task`) and 20 completed/uploaded/ready to report. Global CPU
 suspension is off. `get_results` honors `active_only` by selecting tasks with an
-`active_task`, matching `CLIENT_STATE::write_tasks_gui` (cs_statefile.cpp lines
-1028–1042); the GuiRpc client sends the numeric flag inside `get_results`.
+`active_task`, matching `CLIENT_STATE::write_tasks_gui` ([`write_tasks_gui`](https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/cs_statefile.cpp#L1058-L1073)); the GuiRpc client sends the numeric flag inside `get_results`.
 `get_statistics` supplies 90 consecutive daily records per workload project, using
 the fixture's day plus four credit fields (`PROJECT::write_statistics`); the real
 Statistics projection and chart pipeline produce six visible 90-point series for

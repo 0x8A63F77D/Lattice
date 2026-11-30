@@ -22,6 +22,12 @@ public sealed record Workload(string State, string Results, string Projects)
         };
         XElement template = XElement.Parse(Fixture("get_state")).Element("client_state")!;
         XElement resultTemplate = XElement.Parse(Fixture("get_results")).Element("results")!.Element("result")!;
+        // Unconditional fields from BOINC mirror 9e916855's RESULT/ACTIVE_TASK GUI emitters.
+        resultTemplate.SetElementValue("plan_class", "avx");
+        XElement active = resultTemplate.Element("active_task")!;
+        active.SetElementValue("virtual_size", "300000000");
+        active.SetElementValue("working_set_size_smoothed", "200000000");
+        active.SetElementValue("progress_rate", "0.000111");
         var state = new XElement("client_state", template.Elements().Where(e =>
             e.Name.LocalName is not ("project" or "app" or "app_version" or "workunit" or "result")));
         var results = new XElement("results");
@@ -34,7 +40,7 @@ public sealed record Workload(string State, string Results, string Projects)
         {
             string url = $"https://fake-{group:D2}.invalid/";
             string appName = $"fake_app_{group:D2}";
-            var project = new XElement(template.Element("project")!);
+            var project = XElement.Parse(Fixture("project-cpu"));
             project.SetElementValue("master_url", url);
             project.SetElementValue("project_name", $"Synthetic project {group:D2}");
             state.Add(project);
@@ -51,9 +57,12 @@ public sealed record Workload(string State, string Results, string Projects)
             }
             var app = new XElement(template.Element("app")!);
             app.SetElementValue("name", appName);
+            app.SetElementValue("non_cpu_intensive", 0);
             state.Add(app);
             var version = new XElement(template.Element("app_version")!);
             version.SetElementValue("app_name", appName);
+            version.SetElementValue("avg_ncpus", "1.000000");
+            version.SetElementValue("flops", "5000000000.000000");
             version.Add(FileRef($"app_{group:D2}", "application", mainProgram: true),
                 FileRef($"lib_{group:D2}", "library"));
             state.Add(version);
@@ -63,8 +72,14 @@ public sealed record Workload(string State, string Results, string Projects)
                 var workunit = new XElement(template.Element("workunit")!);
                 workunit.SetElementValue("name", name);
                 workunit.SetElementValue("app_name", appName);
-                for (int file = 0; file < 18; file++)
-                    workunit.Add(FileRef($"f{group:D2}_{item:D3}_{file:D2}", $"in{file:D2}", optional: true));
+                workunit.SetElementValue("version_num", 218);
+                workunit.SetElementValue("rsc_fpops_bound", "210000000000000.000000");
+                workunit.SetElementValue("rsc_memory_bound", "500000000.000000");
+                workunit.SetElementValue("rsc_disk_bound", "1000000000.000000");
+                // No authoritative fleet distribution: two required inputs is a
+                // conservative synthetic assumption, never a byte-size tuning knob.
+                for (int file = 0; file < 2; file++)
+                    workunit.Add(FileRef($"f{group:D2}_{item:D3}_{file:D2}", $"in{file:D2}"));
                 state.Add(workunit);
                 var result = new XElement(resultTemplate);
                 result.SetElementValue("name", name + "_0");
@@ -81,6 +96,7 @@ public sealed record Workload(string State, string Results, string Projects)
                     result.SetElementValue("final_elapsed_time", 12500);
                     result.SetElementValue("estimated_cpu_time_remaining", 0);
                     result.Add(new XElement("ready_to_report"));
+                    result.SetElementValue("completed_time", "1751602500.000000");
                 }
                 state.Add(result);
                 results.Add(new XElement(result));
@@ -102,12 +118,11 @@ public sealed record Workload(string State, string Results, string Projects)
             new XElement("host_total_credit", 200_000 + group * 1000 + day * 1500),
             new XElement("host_expavg_credit", 1200 + group * 5 + day))));
 
-    // BOINC client/client_types.cpp FILE_REF::write, lines 1134-1153 (2026-11-29).
+    // BOINC mirror 9e916855 client/client_types.cpp FILE_REF::write, lines 1187-1209.
     // cs_statefile.cpp::write_state_gui emits refs through versions/workunits, not file_info.
-    private static XElement FileRef(string name, string openName, bool mainProgram = false, bool optional = false) =>
+    private static XElement FileRef(string name, string openName, bool mainProgram = false) =>
         new("file_ref", new XElement("file_name", name), new XElement("open_name", openName),
-            new XElement("copy_file"), mainProgram ? new XElement("main_program") : null,
-            optional ? new XElement("optional") : null);
+            mainProgram ? new XElement("main_program") : null);
 
     public static string Messages(int after, TimeSpan elapsed, double rate, DateTimeOffset epoch)
     {

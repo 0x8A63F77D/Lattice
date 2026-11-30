@@ -1,0 +1,48 @@
+<!-- Synthetic CPU-only project, not captured host data.
+     PROJECT::write_state(gui_rpc=true), optional flags/GUI URLs/backoffs absent.
+     https://gitea.0x8a63f77d.com/0x8A63F77D/boinc/src/commit/9e916855cdb9a85aecb11ce426a6784ff9a1d0d0/client/project.cpp#L370-L605 -->
+<project>
+  <master_url>https://fake.invalid/</master_url>
+  <project_name>Synthetic project</project_name>
+  <symstore/>
+  <user_name>Synthetic user</user_name>
+  <team_name/>
+  <host_venue/>
+  <email_hash>00000000000000000000000000000000</email_hash>
+  <cross_project_id>11111111111111111111111111111111</cross_project_id>
+  <external_cpid>22222222222222222222222222222222</external_cpid>
+  <cpid_time>1751590000.000000</cpid_time>
+  <user_total_credit>1234567.890000</user_total_credit>
+  <user_expavg_credit>4321.098765</user_expavg_credit>
+  <user_create_time>1700000000.000000</user_create_time>
+  <rpc_seqno>100</rpc_seqno>
+  <userid>123</userid>
+  <teamid>0</teamid>
+  <hostid>456</hostid>
+  <host_total_credit>234567.890000</host_total_credit>
+  <host_expavg_credit>1234.567890</host_expavg_credit>
+  <host_create_time>1700000000.000000</host_create_time>
+  <nrpc_failures>0</nrpc_failures>
+  <master_fetch_failures>0</master_fetch_failures>
+  <min_rpc_time>0.000000</min_rpc_time>
+  <next_rpc_time>0.000000</next_rpc_time>
+  <rec>1000.000000</rec>
+  <rec_time>1751590000.000000</rec_time>
+  <resource_share>100.000000</resource_share>
+  <disk_usage>100000000.000000</disk_usage>
+  <disk_share>1000000000.000000</disk_share>
+  <desired_disk_usage>200000000.000000</desired_disk_usage>
+  <duration_correction_factor>1.000000</duration_correction_factor>
+  <sched_rpc_pending>0</sched_rpc_pending>
+  <send_time_stats_log>0</send_time_stats_log>
+  <send_job_log>0</send_job_log>
+  <njobs_success>100</njobs_success>
+  <njobs_error>0</njobs_error>
+  <elapsed_time>100000.000000</elapsed_time>
+  <last_rpc_time>1751590000.000000</last_rpc_time>
+  <rsc_backoff_time><name>CPU</name><value>0.000000</value></rsc_backoff_time>
+  <rsc_backoff_interval><name>CPU</name><value>0.000000</value></rsc_backoff_interval>
+  <sched_priority>0.000000</sched_priority>
+  <project_files_downloaded_time>1751590000.000000</project_files_downloaded_time>
+  <project_dir>/synthetic/boinc/projects/fake</project_dir>
+</project>
