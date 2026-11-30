@@ -7,6 +7,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../docs/performance/ilcompiler-10.0.15-inventory.json"
+                      LogicalName="Lattice.PerfHarness.ilcompiler-inventory.json" />
     <ProjectReference Include="../Lattice.FakeDaemon/Lattice.FakeDaemon.csproj" />
     <ProjectReference Include="../../src/Lattice.Core/Lattice.Core.csproj" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
