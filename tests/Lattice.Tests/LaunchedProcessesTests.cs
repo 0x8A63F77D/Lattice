@@ -78,6 +78,62 @@ public sealed class LaunchedProcessesTests : IDisposable
     }
 
     [Fact]
+    public async Task Successful_kill_does_not_need_another_state_probe()
+    {
+        await LaunchedProcesses.StopCandidateAsync(123, () => Task.CompletedTask,
+            () => throw new InvalidOperationException("unexpected state probe"));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Failed_kill_and_failed_state_probe_preserve_journal(bool killDenied, bool probeDenied)
+    {
+        string config = Path.Combine(_root, "config");
+        string backup = Path.Combine(_root, "journal");
+        Directory.CreateDirectory(config);
+        string path = Path.Combine(config, "config.json");
+        File.WriteAllText(path, "original");
+        var isolation = ConfigIsolation.Begin(config, backup);
+        File.WriteAllText(path, "measurement");
+        Exception killError = killDenied ? new System.ComponentModel.Win32Exception(5) : new InvalidOperationException("kill raced exit");
+        Exception probeError = probeDenied ? new System.ComponentModel.Win32Exception(5) : new InvalidOperationException("no process handle");
+        var calls = new List<string>();
+        int restores = 0;
+        Exception? error = await Record.ExceptionAsync(() => LaunchedProcesses.RestoreAfterStopAsync("unused", DateTime.MinValue,
+            () => { restores++; isolation.Dispose(); },
+            () => LaunchedProcesses.StopCandidateAsync(123,
+                () => { calls.Add("kill"); return Task.FromException(killError); },
+                () => { calls.Add("probe"); throw probeError; })));
+        Assert.Equal(["kill", "probe"], calls);
+        Assert.Equal(0, restores);
+        Assert.True(File.Exists(Path.Combine(backup, "ready.json")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(backup, "config.json")));
+        Assert.Equal("measurement", File.ReadAllText(path));
+        IOException failure = Assert.IsType<IOException>(error);
+        Assert.Contains("Cannot confirm target cleanup for PID 123", failure.Message);
+        AggregateException causes = Assert.IsType<AggregateException>(failure.InnerException);
+        Assert.Equal([killError, probeError], causes.InnerExceptions);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_kill_restores_only_after_confirmed_exit(bool exited)
+    {
+        int restores = 0;
+        Task Stop() => LaunchedProcesses.StopCandidateAsync(123,
+            () => Task.FromException(new System.ComponentModel.Win32Exception(5)), () => exited);
+        Exception? error = await Record.ExceptionAsync(() => LaunchedProcesses.RestoreAfterStopAsync("unused", DateTime.MinValue,
+            () => restores++, Stop));
+        Assert.Equal(exited ? 1 : 0, restores);
+        if (exited) Assert.Null(error);
+        else Assert.IsType<IOException>(error);
+    }
+
+    [Fact]
     public async Task Failed_stop_preserves_journal_and_next_start_recovers_without_overwriting_originals()
     {
         string config = Path.Combine(_root, "config");

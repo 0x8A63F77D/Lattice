@@ -50,22 +50,41 @@ public static class LaunchedProcesses
                 if (!IsCandidate(() => process.HasExited ? (null, default) :
                     (process.MainModule?.FileName, startTimeUtc(process)),
                     executable, startedAfterUtc, message => Console.Error.WriteLine($"PID {process.Id}: {message}"), NormalizeForCleanup)) continue;
-                try
+                await StopCandidateAsync(process.Id, async () =>
                 {
                     process.Kill(entireProcessTree: true);
                     await process.WaitForExitAsync(CancellationToken.None);
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-                {
-                    // An exit racing discovery/kill is harmless. A live, uninspectable
-                    // candidate is not: leave the journal intact instead of restoring.
-                    if (!process.HasExited) throw new IOException($"Cannot confirm target cleanup for PID {process.Id}; original configuration remains journaled.", ex);
-                }
+                }, () => process.HasExited);
             }
         }
         // An unmatched unresolved path could still name a writer. Do not restore
         // configuration until its identity can be established on a later recovery.
         if (unresolvedPath) throw new IOException("Cannot resolve a process path; original configuration remains journaled.");
+    }
+
+    public static async Task StopCandidateAsync(int processId, Func<Task> killAndWait, Func<bool> hasExited)
+    {
+        try
+        {
+            await killAndWait();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // An exit racing discovery/kill is harmless. A live, uninspectable
+            // candidate is not: leave the journal intact instead of restoring.
+            string message = $"Cannot confirm target cleanup for PID {processId}; original configuration remains journaled.";
+            bool exited;
+            try
+            {
+                exited = hasExited();
+            }
+            catch (Exception probeError) when (probeError is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // A failed status probe is not evidence that the writer exited.
+                throw new IOException(message, new AggregateException(ex, probeError));
+            }
+            if (!exited) throw new IOException(message, ex);
+        }
     }
 
     public static async Task RestoreAfterStopAsync(string executable, DateTime startedAfterUtc, Action restore,

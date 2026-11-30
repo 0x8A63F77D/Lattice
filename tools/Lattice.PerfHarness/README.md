@@ -117,7 +117,9 @@ Dangling links, deleted link targets, and failed path resolution are unknown
 identities: they never match and are never killed. Cleanup preserves the journal
 if either the target path or a discovered process path cannot be resolved.
 A cleanup/inspection failure leaves the recovery journal intact instead of restoring
-files while a possible writer remains. If the harness is killed,
+files while a possible writer remains. After a kill failure, only a successful
+status probe confirming exit permits restoration; a failed probe preserves the
+journal and reports both errors. If the harness is killed,
 first exit any remaining Lattice process; the next harness run automatically restores
 the old journal **before** taking a fresh backup. Interrupted restoration is repeatable;
 a missing original backup fails closed and leaves the journal for inspection.
