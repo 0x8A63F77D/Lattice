@@ -268,6 +268,19 @@ Legacy `small` and `busy` are exact aliases for 200 and 4500. Normal screening/f
 runs accept any tier; `all` is valid only for scaling. Each ten tasks have one
 running, seven ready and two completed; a partial project group preserves this mix.
 
+| Tasks per host | UTF-8 get_state bytes | XML elements | file_ref | Projects | active_task |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 221,638 | 6,122 | 404 | 2 | 20 |
+| 500 | 553,453 | 15,290 | 1,010 | 5 | 50 |
+| 1000 | 1,106,478 | 30,570 | 2,020 | 10 | 100 |
+| 2250 | 2,490,258 | 68,803 | 4,546 | 23 | 225 |
+| 4500 | 4,977,653 | 137,530 | 9,090 | 45 | 450 |
+| 9000 | 9,954,878 | 275,050 | 18,180 | 90 | 900 |
+
+Each tier has exactly that many workunits/results, one app/version per project,
+no file_info, and a longest text node of 34 characters. Tests check bytes per task
+against the 4500 tier within ±3%; sizes above are measured, without the framing byte.
+
 ```sh
 # Six task tiers, one host, one fresh steady-state app per tier:
 dotnet run --project tools/Lattice.PerfHarness -c Release --no-build -- <apphost> 1 all scaling artifacts/scaling-tasks
