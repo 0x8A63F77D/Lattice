@@ -2,15 +2,18 @@ using System.Globalization;
 using Lattice.FakeDaemon;
 using Lattice.PerfHarness;
 
-if (args.Length < 5)
+if (args.Length < 5 && args.FirstOrDefault() != "setups")
 {
     Console.Error.WriteLine("Usage: Lattice.PerfHarness <published-apphost> <0|1|10|30> <200|500|1000|2250|4500|9000|small|busy|all> <screening|full|scaling> <empty-output-directory> [start-port=39300] [messages-per-second=2] [--hosts 0,1,10,30 (scaling only)]");
+    Console.Error.WriteLine(SetupOptions.Usage);
     return 1;
 }
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 try
 {
+    if (args[0] == "setups")
+        return await SetupExperiment.RunAsync(SetupOptions.Parse(args[1..]), stop.Token);
     int hosts = int.Parse(args[1], CultureInfo.InvariantCulture);
     int hostFlag = Array.IndexOf(args, "--hosts", 5);
     int positionalEnd = hostFlag < 0 ? args.Length : hostFlag;

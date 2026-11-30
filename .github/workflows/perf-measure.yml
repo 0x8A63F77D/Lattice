@@ -21,12 +21,20 @@ on:
       mode:
         description: Measurement protocol
         type: choice
-        options: [screening, full, scaling]
+        options: [screening, full, scaling, publish-only]
         default: screening
       host_counts:
         description: Optional scaling host counts, e.g. 0,1,10,30 (empty uses hosts)
         type: string
         default: ''
+      setups:
+        description: 'Optional #240 setups, e.g. A,B,C,D,E,F (empty keeps the phase 0 protocol)'
+        type: string
+        default: ''
+      repeats:
+        description: '#240 repeated runs per setup; ignored when setups is empty'
+        type: string
+        default: '1'
 
 permissions:
   contents: read
@@ -57,6 +65,10 @@ jobs:
       TASKS: ${{ inputs.tasks }}
       MODE: ${{ inputs.mode }}
       HOST_COUNTS: ${{ inputs.host_counts }}
+      SETUPS: ${{ inputs.setups }}
+      REPEATS: ${{ inputs.repeats }}
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       RID: ${{ matrix.rid }}
       APPHOST: ${{ github.workspace }}/measured/publish/${{ matrix.apphost }}
       OUTPUT: ${{ github.workspace }}/artifacts/measurement
@@ -75,6 +87,13 @@ jobs:
           if ($ref.StartsWith('origin/')) { $ref = $ref.Substring(7) }
           if ([string]::IsNullOrWhiteSpace($ref) -or $ref.Contains("`n") -or $ref.Contains("`r")) { throw 'Invalid target ref' }
           if ($env:MODE -ne 'scaling' -and ($env:TASKS -eq 'all' -or $env:HOST_COUNTS)) { throw 'all and host_counts require scaling' }
+          if ($env:SETUPS) {
+            if ($env:MODE -eq 'scaling') { throw 'Setup comparisons use screening, full or publish-only, not scaling' }
+            if ($env:SETUPS -notmatch '^[A-G](,[A-G])*$') { throw 'setups must be a comma-separated list of A through G' }
+            $count = 0
+            if (-not [int]::TryParse($env:REPEATS, [ref]$count) -or $count -lt 1 -or $count -gt 10) { throw 'repeats must be 1 through 10' }
+            if ($env:MODE -eq 'full' -and ($count -ne 1 -or $env:SETUPS.Split(',').Count -gt 2)) { throw 'full setup comparisons allow one run each of at most two setups; dispatch baseline and final candidate separately if needed' }
+          } elseif ($env:MODE -eq 'publish-only') { throw 'publish-only requires setups' }
           "ref=$ref" >> $env:GITHUB_OUTPUT
       - name: Checkout measured product with full MinVer history
         uses: actions/checkout@v5
@@ -85,7 +104,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: ${{ inputs.setups != '' && '10.0.404' || '10.0.x' }}
       - name: Prepare base product plus minimal startup instrumentation
         # Before numbers use target_ref product code, NEVER current-branch product
         # files. Apply only the pinned startup-v3 instrumentation patch; fail closed
@@ -124,12 +143,20 @@ jobs:
           New-Item -ItemType Directory -Force measured/tests/Lattice.Tests/fixtures, measured/.config | Out-Null
           Copy-Item tooling/tests/Lattice.Tests/fixtures/get_*.xml measured/tests/Lattice.Tests/fixtures -Force
           Copy-Item tooling/.config/dotnet-tools.json measured/.config/dotnet-tools.json -Force
+          New-Item -ItemType Directory -Force measured/docs/performance | Out-Null
+          Copy-Item tooling/docs/performance/ilcompiler-10.0.15-inventory.json measured/docs/performance/ -Force
           git -C measured diff --binary --output="$env:GITHUB_WORKSPACE/artifacts/applied-product.patch" -- src
           @{ productRef=$env:TARGET_REF; productCommit=$baseSha; toolsCommit=$toolsSha;
              instrumentationOriginCommit=$probeOriginCommit; instrumentationAlreadyPresent=$alreadyInstrumented;
              instrumentationPatchSha256=$patchSha;
              description='Product from target_ref plus startup events only. Same instrumentation/protocol required for comparisons.'
           } | ConvertTo-Json | Set-Content artifacts/provenance.json -Encoding utf8
+      - name: Pin the setup experiment SDK
+        if: inputs.setups != ''
+        run: |
+          $pin = '{"sdk":{"version":"10.0.404","rollForward":"disable"}}'
+          [IO.File]::WriteAllText((Join-Path $env:GITHUB_WORKSPACE 'measured/global.json'), $pin)
+          Copy-Item measured/global.json artifacts/setup-global.json
       - name: Restore pinned tools
         working-directory: measured
         run: |
@@ -138,16 +165,20 @@ jobs:
       - name: Publish measured product and build measurement tools
         working-directory: measured
         run: |
-          dotnet publish src/Lattice.App -c Release -r $env:RID -o publish 2>&1 | Tee-Object ../artifacts/publish.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet build tools/Lattice.PerfHarness -c Release -warnaserror 2>&1 | Tee-Object ../artifacts/harness-build.log
+          if (-not $env:SETUPS) {
+            dotnet publish src/Lattice.App -c Release -r $env:RID -o publish 2>&1 | Tee-Object ../artifacts/publish.log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $build = @('build', 'tools/Lattice.PerfHarness', '-c', 'Release', '-warnaserror')
+          if ($env:SETUPS) { $build += @('--disable-build-servers', '-m:1') }
+          dotnet @build 2>&1 | Tee-Object ../artifacts/harness-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install Linux display dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y xvfb libfontconfig1 libx11-6 libice6 libsm6 libgl1
       - name: Measure Windows or macOS
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && inputs.setups == ''
         working-directory: measured
         run: |
           $arguments = @('tools/Lattice.PerfHarness/bin/Release/net10.0/Lattice.PerfHarness.dll', $env:APPHOST, $env:HOSTS, $env:TASKS, $env:MODE, $env:OUTPUT)
@@ -155,7 +186,7 @@ jobs:
           dotnet @arguments 2>&1 | Tee-Object ../artifacts/harness.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Measure Linux under Xvfb
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && inputs.setups == ''
         working-directory: measured
         shell: bash
         # Existing ci.yml uses Avalonia's headless test platform and visual-tests.yml
@@ -168,10 +199,38 @@ jobs:
             dotnet tools/Lattice.PerfHarness/bin/Release/net10.0/Lattice.PerfHarness.dll \
             "$APPHOST" "$HOSTS" "$TASKS" "$MODE" "$OUTPUT" "${extra[@]}" \
             2>&1 | tee ../artifacts/harness.log
+      - name: Compare publishing setups on Windows or macOS
+        if: runner.os != 'Linux' && inputs.setups != ''
+        working-directory: measured
+        run: |
+          dotnet exec --fx-version 10.0.15 tools/Lattice.PerfHarness/bin/Release/net10.0/Lattice.PerfHarness.dll setups `
+            $PWD $env:RID $env:OUTPUT --setups $env:SETUPS --hosts $env:HOSTS `
+            --load $env:TASKS --mode $env:MODE --repeats $env:REPEATS `
+            2>&1 | Tee-Object ../artifacts/harness.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare publishing setups on Linux under Xvfb
+        if: runner.os == 'Linux' && inputs.setups != ''
+        working-directory: measured
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+            dotnet exec --fx-version 10.0.15 tools/Lattice.PerfHarness/bin/Release/net10.0/Lattice.PerfHarness.dll setups \
+            "$PWD" "$RID" "$OUTPUT" --setups "$SETUPS" --hosts "$HOSTS" \
+            --load "$TASKS" --mode "$MODE" --repeats "$REPEATS" \
+            2>&1 | tee ../artifacts/harness.log
+      - name: Publish setup comparison to the job summary
+        if: always() && inputs.setups != ''
+        run: |
+          $summary = Join-Path $env:OUTPUT 'summary.md'
+          if (Test-Path $summary) { Get-Content -Raw $summary >> $env:GITHUB_STEP_SUMMARY }
       - name: Upload measurements, raw data, logs and source provenance
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: perf-${{ matrix.rid }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/**
+          path: |
+            artifacts/**
+            !artifacts/measurement/**/artifacts/**
+            !artifacts/measurement/**/publish/**
           if-no-files-found: warn
