@@ -328,13 +328,13 @@ summary and exits nonzero, preserving failure/journal evidence.
 ## Manual CI measurement
 
 `.github/workflows/perf-measure.yml` is workflow_dispatch only, with product ref,
-host count, task tier, screening/full/scaling mode and optional scaling host counts.
+host count, task tier, screening/full/scaling/drain mode and optional scaling host counts.
 It uses windows-latest/win-x64, ubuntu-latest/linux-x64 and macos-latest/osx-arm64.
 For all six scaling tiers select `tasks=all`; a numeric tier or alias selects one
 tier (useful with a host-count matrix).
 
 The workflow checks out **product code from the requested ref** with full MinVer
-history and measurement tools from the dispatched workflow commit. It applies
+history and measurement tools from the dispatched workflow commit. For screening, full and scaling it applies
 only the pinned startup-v3 instrumentation patch to the base product (or verifies
 that exact instrumentation is already present). The two original probes originated
 in commit `68b36d595c31ebb8b67d9c92154b939f821b3837`; startup-v3 adds the settled event.
@@ -360,3 +360,40 @@ This job runs the real Linux apphost under Xvfb with X11/font dependencies. Runn
 accounts are expected to have no login entry or live Lattice; the normal harness
 guards still apply. Local YAML, actionlint and shell parsing plus a base-tree patch
 exercise are static validation only. **未在 runner 上实跑 (not exercised on runners).**
+
+### Stop producers and verify UI drain (#247)
+
+Dispatch `perf-measure.yml` in `drain` mode for a nonempty fleet. Run the same tooling
+commit on both product SHAs. The workflow applies `drain-probe.patch` only to the
+measurement checkout and compiles its pinned `DrainProtocol.cs` into the app. Both
+source assets and hashes accompany the product/tool SHAs and actual product diff
+in the artifact. Normal app builds and the screening, full and scaling protocols
+use their existing instrumentation.
+
+A fresh visible Tasks process polls the usual fixture for 30 seconds of warmup and
+60 configured seconds of active counters. At counter completion the harness signals
+the same process to stop production. Each distinct monitor parks at its existing
+`PollBeforeWait` probe, after its final message/status/snapshot callbacks. Connections,
+cached snapshots, view models and grid stay alive. Every monitor must park within
+120 seconds. A FIFO sentinel on the dispatcher used by HostStore must then run within
+120 seconds. The sentinel observes the completed synchronous view-model subscribers.
+The harness requires connected entries, reference identity with each monitor's final
+snapshot, and the expected total number of task rows in both snapshots and the grid.
+
+`drain-result.json` contains the in-process stop, last-producer, UI fence and
+60-second quiet-end checkpoints. Accepted and completed HostStore posts must match
+at the fence and remain unchanged through the quiet window. These counts include
+the currently executing callback. A zero difference at the stop request means the
+sample had no observable dispatcher backlog at that instant. The two grid milestones
+record milliseconds from OS process creation and rows reconciled in the first
+nonempty store notification and first complete fleet notification. These timings
+come from the direct diagnostic launch, separately from the startup trace protocol.
+
+Join `drain-process-samples.json` (1 Hz OS working set and private bytes, including
+one sample just before the request) to checkpoints using the steady-state process
+start UTC in `result.json`. The checkpoints also record estimated managed bytes
+(`GC.GetTotalMemory(false)`) and cumulative generation-2 collections. The normal UI clock and time-driven Tasks rebuilds remain active in this window. The drain
+assertion uses the FIFO fence and final UI state. Report memory changes separately,
+including a flat or higher endpoint, since the runtime and OS may retain committed
+memory. No phase requests a collection or trims the working set. A timed-out or
+incomplete run fails and preserves the failure and available process samples.

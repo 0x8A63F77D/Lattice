@@ -21,7 +21,7 @@ on:
       mode:
         description: Measurement protocol
         type: choice
-        options: [screening, full, scaling]
+        options: [screening, full, scaling, drain]
         default: screening
       host_counts:
         description: Optional scaling host counts, e.g. 0,1,10,30 (empty uses hosts)
@@ -75,6 +75,7 @@ jobs:
           if ($ref.StartsWith('origin/')) { $ref = $ref.Substring(7) }
           if ([string]::IsNullOrWhiteSpace($ref) -or $ref.Contains("`n") -or $ref.Contains("`r")) { throw 'Invalid target ref' }
           if ($env:MODE -ne 'scaling' -and ($env:TASKS -eq 'all' -or $env:HOST_COUNTS)) { throw 'all and host_counts require scaling' }
+          if ($env:MODE -eq 'drain' -and $env:HOSTS -eq '0') { throw 'Drain requires a nonempty fleet' }
           "ref=$ref" >> $env:GITHUB_OUTPUT
       - name: Checkout measured product with full MinVer history
         uses: actions/checkout@v5
@@ -86,10 +87,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Prepare base product plus minimal startup instrumentation
+      - name: Prepare measured product and record instrumentation
         # Before numbers use target_ref product code, NEVER current-branch product
-        # files. Apply only the pinned startup-v3 instrumentation patch; fail closed
-        # on source drift. Tools/fixtures/manifest do not enter the product publish.
+        # files. Apply the pinned startup-v3 instrumentation patch; fail closed
+        # on source drift. Drain explicitly adds a second, separately pinned probe.
         # This is explicitly target_ref + instrumentation, not a pristine binary.
         run: |
           $ErrorActionPreference = 'Stop'
@@ -124,11 +125,33 @@ jobs:
           New-Item -ItemType Directory -Force measured/tests/Lattice.Tests/fixtures, measured/.config | Out-Null
           Copy-Item tooling/tests/Lattice.Tests/fixtures/get_*.xml measured/tests/Lattice.Tests/fixtures -Force
           Copy-Item tooling/.config/dotnet-tools.json measured/.config/dotnet-tools.json -Force
+          $drainAssets = $null
+          if ($env:MODE -eq 'drain') {
+            $drainAssets = @{
+              'drain-probe.patch' = '99e44a063ffbc5677184a5e82a3604f40d2efd2568f762fb543000da7420a847'
+              'DrainProtocol.cs' = '2baeed48b374b6000113b98a6336c4e30e8d9cc07c3df1ff87df2daf393f24b5'
+            }
+            foreach ($asset in $drainAssets.Keys) {
+              $text = [IO.File]::ReadAllText("tooling/tools/Lattice.PerfHarness/$asset").Replace("`r`n", "`n")
+              $assetPath = Join-Path $env:GITHUB_WORKSPACE "artifacts/$asset"
+              [IO.File]::WriteAllText($assetPath, $text, [Text.UTF8Encoding]::new($false))
+              if ((Get-FileHash $assetPath -Algorithm SHA256).Hash -ne $drainAssets[$asset]) { throw "Drain probe hash mismatch: $asset" }
+            }
+            $drainPatch = Join-Path $env:GITHUB_WORKSPACE 'artifacts/drain-probe.patch'
+            git -C measured apply --check $drainPatch
+            if ($LASTEXITCODE -ne 0) { throw 'Drain instrumentation conflicts with target ref' }
+            git -C measured apply $drainPatch
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot apply drain instrumentation' }
+            git -C measured add --intent-to-add -- src/Lattice.App/Infrastructure/DrainProbe.cs src/Lattice.Core/DrainInstrumentation.cs
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot record new probe source in product diff' }
+            Copy-Item artifacts/DrainProtocol.cs measured/tools/Lattice.PerfHarness/DrainProtocol.cs -Force
+          }
           git -C measured diff --binary --output="$env:GITHUB_WORKSPACE/artifacts/applied-product.patch" -- src
           @{ productRef=$env:TARGET_REF; productCommit=$baseSha; toolsCommit=$toolsSha;
              instrumentationOriginCommit=$probeOriginCommit; instrumentationAlreadyPresent=$alreadyInstrumented;
              instrumentationPatchSha256=$patchSha;
-             description='Product from target_ref plus startup events only. Same instrumentation/protocol required for comparisons.'
+             drainInstrumentationSha256=$drainAssets;
+             description='Product from target_ref plus startup events. Drain mode also includes its pinned source assets. Compare identical protocols.'
           } | ConvertTo-Json | Set-Content artifacts/provenance.json -Encoding utf8
       - name: Restore pinned tools
         working-directory: measured

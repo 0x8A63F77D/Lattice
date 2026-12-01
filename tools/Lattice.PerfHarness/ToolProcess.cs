@@ -10,7 +10,8 @@ internal sealed class ToolProcess : IAsyncDisposable
     private readonly FileStream _output;
     private readonly FileStream _error;
 
-    public ToolProcess(string executable, IEnumerable<string> arguments, string directory, string logPrefix)
+    public ToolProcess(string executable, IEnumerable<string> arguments, string directory, string logPrefix,
+        string? drainDirectory = null)
     {
         _output = OpenLog(logPrefix + ".stdout.log");
         _error = OpenLog(logPrefix + ".stderr.log");
@@ -25,6 +26,10 @@ internal sealed class ToolProcess : IAsyncDisposable
             // consume the user's terminal keys or inherit an already-closed stdin.
             RedirectStandardInput = true,
         };
+        if (drainDirectory is not null)
+            info.Environment[DrainResult.DirectoryVariable] = drainDirectory;
+        else
+            info.Environment.Remove(DrainResult.DirectoryVariable);
         foreach (string arg in arguments) info.ArgumentList.Add(arg);
         try { Process = Process.Start(info) ?? throw new IOException($"Failed to start {executable}."); }
         catch { _output.Dispose(); _error.Dispose(); throw; }
