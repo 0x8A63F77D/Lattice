@@ -4,14 +4,16 @@ public sealed record MeasurementProtocol(int WarmupSeconds, int PollingSeconds, 
 {
     public const string Startup = "startup-v3: separate launch by dotnet-trace; only Lattice-Startup; stop at StartupSettled after both milestones (ShellFirstFrame for zero hosts); OS process creation timestamps include diagnostic handshake/suspension; relative comparisons with identical tools only.";
     public const string SteadyState = "steady-state-v2: fresh direct apphost launch; no startup trace/provider; Process memory/CPU sampling each second; 30 s polling warmup, not idle; dotnet-counters EventCounters/System.Runtime attachment adds unquantified overhead; visible Tasks page.";
+    public const string Drain = "drain-v2: direct apphost, visible Tasks page, 30 s warmup + 60 s active counters; 120 s limit for all producers to park after publication, 600 s for a same-priority UI fence, 60 s quiet in same PID; no forced GC.";
     public const string ScalingSteadyState = "scaling-steady-state-v1: fresh direct apphost launch; no startup trace/provider; 10 s polling warmup then 30 s EventCounters at 1 s intervals; visible Tasks page; initial get_state peak unavailable.";
 
     public static MeasurementProtocol ForMode(string mode) => mode switch
     {
         "screening" => new(30, 120, null),
         "full" => new(30, 600, 3600),
+        "drain" => new(30, 60, null),
         "scaling-point" => new(10, 30, null),
-        _ => throw new ArgumentException("Mode must be screening, full or an internal scaling-point.", nameof(mode)),
+        _ => throw new ArgumentException("Mode must be screening, full, drain or an internal scaling-point.", nameof(mode)),
     };
 
     public static string[] StartupArguments(string executable, string tracePath, int hosts) =>

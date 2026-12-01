@@ -72,7 +72,7 @@ internal static class MeasurementRun
             // possible without changing the app's existing single-instance mechanism.
             RefuseExistingLattice(options.Executable);
             StartupRunResult? startupRun = null;
-            if (options.Mode != "scaling-point")
+            if (options.Mode is not ("scaling-point" or "drain"))
             {
                 stage = "launch under startup trace";
                 string tracePath = Path.Combine(output, "startup.nettrace");
@@ -113,11 +113,12 @@ internal static class MeasurementRun
             File.Delete(Path.Combine(configDirectory, "ui-state.json"));
             RefuseExistingLattice(options.Executable);
             stage = "direct steady-state launch";
-            await using var direct = new ToolProcess(options.Executable, [], repo, Path.Combine(output, "steady-state-app"));
+            await using var direct = new ToolProcess(options.Executable, [], repo, Path.Combine(output, "steady-state-app"),
+                options.Mode == "drain" ? output : null);
             app = Process.GetProcessById(direct.Process.Id);
             DateTime processStart = app.StartTime.ToUniversalTime();
             int processId = app.Id;
-            Console.WriteLine($"Startup PID {startupRun?.Run.ProcessId.ToString(CultureInfo.InvariantCulture) ?? "none (scaling)"}; fresh steady-state PID {processId}; polling warmup {protocol.WarmupSeconds} s.");
+            Console.WriteLine($"Startup PID {startupRun?.Run.ProcessId.ToString(CultureInfo.InvariantCulture) ?? "none"}; fresh steady-state PID {processId}; polling warmup {protocol.WarmupSeconds} s.");
             stage = "polling warmup memory";
             await DelayUntilAsync(processStart.AddSeconds(protocol.WarmupSeconds), app, daemon.Process, ct);
             MemorySample afterWarmup = Sample(app, processStart);
@@ -153,10 +154,20 @@ internal static class MeasurementRun
                 await DelayUntilAsync(processStart.AddSeconds(memoryAt), app, daemon.Process, ct);
                 afterOneHour = Sample(app, processStart);
             }
+            if (options.Mode == "drain")
+            {
+                stage = "stop producers and drain UI";
+                await ObserveDrainAsync(options, app, daemon.Process, processStart, ct);
+            }
             await StopAppAsync(app);
             app = null;
             var steadyStateRun = new SteadyStateRunResult(new(processId, processStart, DateTimeOffset.UtcNow,
-                options.Mode == "scaling-point" ? MeasurementProtocol.ScalingSteadyState : MeasurementProtocol.SteadyState),
+                options.Mode switch
+                {
+                    "drain" => MeasurementProtocol.Drain,
+                    "scaling-point" => MeasurementProtocol.ScalingSteadyState,
+                    _ => MeasurementProtocol.SteadyState,
+                }),
                 protocol.WarmupSeconds, seconds, pollingWallSeconds, afterWarmup, pollingEnd, afterOneHour, cpuSeconds,
                 cpuSeconds / pollingWallSeconds / Environment.ProcessorCount * 100, counterSummaries);
             RunMeasurements? runs = startupRun is null ? null : RunMeasurements.Create(startupRun, steadyStateRun);
@@ -167,7 +178,7 @@ internal static class MeasurementRun
                 hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
             var result = new
             {
-                schemaVersion = startupRun is null ? 3 : 2, purpose = "Instrumented infrastructure validation, not an origin/main baseline.",
+                schemaVersion = options.Mode == "drain" ? 4 : startupRun is null ? 3 : 2, purpose = "Instrumented infrastructure validation, not an origin/main baseline.",
                 dateUtc = date, os = RuntimeInformation.OSDescription,
                 architecture = RuntimeInformation.OSArchitecture.ToString(), runtime = RuntimeInformation.FrameworkDescription,
                 logicalProcessors = Environment.ProcessorCount, options.Hosts, options.Load, options.Mode,
@@ -178,7 +189,9 @@ internal static class MeasurementRun
                     .Sum(p => new FileInfo(p).Length),
                 getStateBytes = Encoding.UTF8.GetByteCount(workload.State),
                 startup = runs?.Startup, steadyState = steadyStateRun,
-                rawFiles = startupRun is null ? new[] { "counters.json", "process-samples.json" }
+                rawFiles = options.Mode == "drain"
+                    ? new[] { "counters.json", "process-samples.json", "drain-result.json", "drain-progress.json", "drain-process-samples.json" }
+                    : startupRun is null ? new[] { "counters.json", "process-samples.json" }
                     : new[] { "startup.nettrace", "counters.json", "process-samples.json" },
             };
             await File.WriteAllTextAsync(Path.Combine(output, "result.json"), JsonSerializer.Serialize(result, JsonOptions), ct);
@@ -217,6 +230,37 @@ internal static class MeasurementRun
                 if (failures.Count > 0) throw new AggregateException("Cleanup failed; originals remain journaled. Exit remaining targets before recovery.", failures);
                 isolation.Dispose();
             });
+        }
+    }
+
+    private static async Task ObserveDrainAsync(RunOptions options, Process app, Process daemon, DateTime start, CancellationToken ct)
+    {
+        string output = options.OutputDirectory;
+        string resultPath = Path.Combine(output, "drain-result.json");
+        string errorPath = Path.Combine(output, "drain-error.txt");
+        var samples = new List<MemorySample> { Sample(app, start) };
+        var elapsed = Stopwatch.StartNew();
+        File.WriteAllText(Path.Combine(output, "drain.request"), app.Id.ToString(CultureInfo.InvariantCulture));
+        try
+        {
+            while (!File.Exists(resultPath))
+            {
+                EnsureAlive(app, daemon);
+                if (File.Exists(errorPath)) throw new InvalidDataException(await File.ReadAllTextAsync(errorPath, ct));
+                if (elapsed.Elapsed.TotalSeconds > DrainResult.HarnessTimeoutSeconds)
+                    throw new TimeoutException("No drain result from measured binary. See drain-progress.json for the last recorded phase.");
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                samples.Add(Sample(app, start));
+            }
+            EnsureAlive(app, daemon);
+            DrainResult result = JsonSerializer.Deserialize<DrainResult>(await File.ReadAllTextAsync(resultPath, ct))
+                ?? throw new InvalidDataException("Empty UI drain result.");
+            result.Verify(app.Id, options.Hosts, Workload.TaskCount(options.Load));
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(Path.Combine(output, "drain-process-samples.json"),
+                JsonSerializer.Serialize(samples, JsonOptions), CancellationToken.None);
         }
     }
 
