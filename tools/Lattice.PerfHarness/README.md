@@ -376,9 +376,17 @@ the same process to stop production. Each distinct monitor parks at its existing
 `PollBeforeWait` probe, after its final message/status/snapshot callbacks. Connections,
 cached snapshots, view models and grid stay alive. Every monitor must park within
 120 seconds. A FIFO sentinel on the dispatcher used by HostStore must then run within
-120 seconds. The sentinel observes the completed synchronous view-model subscribers.
+600 seconds. The harness watchdog allows 790 seconds from the stop request, including
+the quiet window and reporting time. The sentinel observes the completed synchronous view-model subscribers.
 The harness requires connected entries, reference identity with each monitor's final
 snapshot, and the expected total number of task rows in both snapshots and the grid.
+
+`drain-progress.json` is replaced atomically after the stop request, last producer,
+UI fence and quiet window. Its phase history includes the PID, process start UTC,
+parked-host count, posted/completed work, memory and grid milestones observed so far.
+A timeout adds the failed stage and a current checkpoint before `drain-error.txt`
+is published. Use the last completed phase to distinguish a slow producer from UI
+backlog, including runs without a final result.
 
 `drain-result.json` contains the in-process stop, last-producer, UI fence and
 60-second quiet-end checkpoints. Accepted and completed HostStore posts must match

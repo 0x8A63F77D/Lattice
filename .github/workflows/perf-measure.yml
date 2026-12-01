@@ -128,8 +128,8 @@ jobs:
           $drainAssets = $null
           if ($env:MODE -eq 'drain') {
             $drainAssets = @{
-              'drain-probe.patch' = '99e44a063ffbc5677184a5e82a3604f40d2efd2568f762fb543000da7420a847'
-              'DrainProtocol.cs' = '2baeed48b374b6000113b98a6336c4e30e8d9cc07c3df1ff87df2daf393f24b5'
+              'drain-probe.patch' = 'f608b430e80699f80fc90b2651bee7456e9b61cfbf72f88b6b38dbfea7815d30'
+              'DrainProtocol.cs' = '038cc6612862ef19c65707f759f4a607601c6583c753e714f361686be0dd99b6'
             }
             foreach ($asset in $drainAssets.Keys) {
               $text = [IO.File]::ReadAllText("tooling/tools/Lattice.PerfHarness/$asset").Replace("`r`n", "`n")

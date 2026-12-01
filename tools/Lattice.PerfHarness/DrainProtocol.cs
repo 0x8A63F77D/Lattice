@@ -8,6 +8,7 @@ public sealed class DrainBarrier(IEnumerable<Guid> hostIds)
     private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _requested;
 
+    public int RemainingHosts { get { lock (_remaining) return _remaining.Count; } }
     public Task AllParked => _allParked.Task;
     public void Request() => _requested = true;
     public void Release() => _release.TrySetResult();
@@ -59,6 +60,8 @@ public sealed record DrainResult(DrainProof Proof, DrainGridMilestone FirstNonem
     }
 
     public const string DirectoryVariable = "LATTICE_PERF_DRAIN_DIRECTORY";
-    public const int BarrierTimeoutSeconds = 120;
+    public const int ProducerTimeoutSeconds = 120;
+    public const int UiFenceTimeoutSeconds = 600;
     public const int QuietSeconds = 60;
+    public const int HarnessTimeoutSeconds = ProducerTimeoutSeconds + UiFenceTimeoutSeconds + QuietSeconds + 10;
 }

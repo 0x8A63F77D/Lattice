@@ -12,17 +12,28 @@ public class DrainProtocolTests
         var b = Guid.NewGuid();
         var barrier = new DrainBarrier([a, b]);
         Assert.True(barrier.ParkAsync(a).IsCompletedSuccessfully);
+        Assert.Equal(2, barrier.RemainingHosts);
         barrier.Request();
         var waitingA = barrier.ParkAsync(a);
         Assert.False(waitingA.IsCompleted);
         Assert.False(barrier.ParkAsync(a).IsCompleted);
         Assert.False(barrier.AllParked.IsCompleted);
+        Assert.Equal(1, barrier.RemainingHosts);
         var waitingB = barrier.ParkAsync(b);
         Assert.True(barrier.AllParked.IsCompletedSuccessfully);
+        Assert.Equal(0, barrier.RemainingHosts);
         Assert.False(waitingB.IsCompleted);
         barrier.Release();
         Assert.True(waitingA.IsCompletedSuccessfully);
         Assert.True(waitingB.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public void Harness_watchdog_allows_both_independent_waits_and_the_quiet_window()
+    {
+        Assert.True(DrainResult.UiFenceTimeoutSeconds > DrainResult.ProducerTimeoutSeconds);
+        Assert.True(DrainResult.HarnessTimeoutSeconds >
+            DrainResult.ProducerTimeoutSeconds + DrainResult.UiFenceTimeoutSeconds + DrainResult.QuietSeconds);
     }
 
     [Fact]

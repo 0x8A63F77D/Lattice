@@ -190,7 +190,7 @@ internal static class MeasurementRun
                 getStateBytes = Encoding.UTF8.GetByteCount(workload.State),
                 startup = runs?.Startup, steadyState = steadyStateRun,
                 rawFiles = options.Mode == "drain"
-                    ? new[] { "counters.json", "process-samples.json", "drain-result.json", "drain-process-samples.json" }
+                    ? new[] { "counters.json", "process-samples.json", "drain-result.json", "drain-progress.json", "drain-process-samples.json" }
                     : startupRun is null ? new[] { "counters.json", "process-samples.json" }
                     : new[] { "startup.nettrace", "counters.json", "process-samples.json" },
             };
@@ -247,8 +247,8 @@ internal static class MeasurementRun
             {
                 EnsureAlive(app, daemon);
                 if (File.Exists(errorPath)) throw new InvalidDataException(await File.ReadAllTextAsync(errorPath, ct));
-                if (elapsed.Elapsed.TotalSeconds > 2 * DrainResult.BarrierTimeoutSeconds + DrainResult.QuietSeconds + 10)
-                    throw new TimeoutException("No drain result from measured binary. Verify drain instrumentation and phase logs.");
+                if (elapsed.Elapsed.TotalSeconds > DrainResult.HarnessTimeoutSeconds)
+                    throw new TimeoutException("No drain result from measured binary. See drain-progress.json for the last recorded phase.");
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
                 samples.Add(Sample(app, start));
             }
