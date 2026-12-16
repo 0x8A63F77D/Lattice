@@ -36,7 +36,9 @@ public class HostMonitorPollingTests
         monitor.MessagesAdded += (_, e) => { lock (added) added.Add(e); };
         monitor.SnapshotUpdated += (_, s) => { lock (snapshots) snapshots.Add(s); };
         monitor.Start();
-        await Wait.UntilAsync(() => monitor.Snapshot is not null);
+        // MessagesAdded runs before snapshot publication, and Snapshot is written before
+        // SnapshotUpdated, so waiting for the subscriber covers all tick state and snapshots[0].
+        await Wait.UntilAsync(() => { lock (snapshots) return snapshots.Count > 0; });
 
         Assert.Single(monitor.Snapshot!.Tasks);
         Assert.Single(monitor.Snapshot.Transfers);
