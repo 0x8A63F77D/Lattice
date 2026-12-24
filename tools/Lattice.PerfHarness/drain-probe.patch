@@ -1,0 +1,209 @@
+diff --git a/src/Lattice.App/App.axaml.cs b/src/Lattice.App/App.axaml.cs
+index 7cc5000..de68f09 100644
+--- a/src/Lattice.App/App.axaml.cs
++++ b/src/Lattice.App/App.axaml.cs
+@@ -41,7 +41,8 @@ public partial class App : Application
+                 (registry, factory) = SampleHost.Compose(registry, factory, TimeProvider.System.GetUtcNow());
+ #endif
+             var manager = new HostMonitorManager(registry, factory, TimeProvider.System);
+-            var store = new HostStore(registry, manager, AvaloniaUiDispatcher.Instance);
++            var drainProbe = DrainProbe.OpenFromEnvironment();
++            var store = new HostStore(registry, manager, drainProbe is null ? AvaloniaUiDispatcher.Instance : drainProbe);
+             var clock = new DispatcherUiClock();
+             var uiState = new UiStateStore();
+             // Start-at-login (#187): the platform seam is resolved once, here, from the running
+@@ -105,8 +106,10 @@ public partial class App : Application
+                         tray.ShowWindow();
+                 };
+
++            drainProbe?.Attach(manager, store, shell);
+             desktop.Exit += (_, _) =>
+             {
++                drainProbe?.Release();
+                 tray.Dispose(); // remove the TrayIcon first, before the monitor teardown chain
+                 ActivationGuard?.Dispose(); // stop accepting activations, release the lock
+                 clock.Dispose();
+diff --git a/src/Lattice.App/Infrastructure/DrainProbe.cs b/src/Lattice.App/Infrastructure/DrainProbe.cs
+new file mode 100644
+index 0000000..78f1521
+--- /dev/null
++++ b/src/Lattice.App/Infrastructure/DrainProbe.cs
+@@ -0,0 +1,150 @@
++using System.Diagnostics;
++using System.Text.Json;
++using Lattice.App.ViewModels;
++using Lattice.Core;
++using Lattice.PerfHarness;
++
++namespace Lattice.App.Infrastructure;
++
++// Applied only to the opt-in drain measurement binary.
++internal sealed class DrainProbe(string directory) : IUiDispatcher
++{
++    private sealed record Phase(string Name, DrainCheckpoint Checkpoint, int ParkedHosts,
++        DrainGridMilestone? FirstNonempty, DrainGridMilestone? FullFleet);
++
++    private readonly IUiDispatcher _ui = AvaloniaUiDispatcher.Instance;
++    private readonly Stopwatch _elapsed = Stopwatch.StartNew();
++    private long _posts;
++    private long _completed;
++    private DrainBarrier? _barrier;
++
++    public static DrainProbe? OpenFromEnvironment() =>
++        Environment.GetEnvironmentVariable(DrainResult.DirectoryVariable) is { Length: > 0 } path
++            ? new DrainProbe(path) : null;
++
++    public bool CheckAccess() => _ui.CheckAccess();
++
++    public void Post(Action action)
++    {
++        Interlocked.Increment(ref _posts);
++        _ui.Post(() =>
++        {
++            action();
++            Interlocked.Increment(ref _completed);
++        });
++    }
++
++    public void Release() => _barrier?.Release();
++
++    public void Attach(HostMonitorManager manager, HostStore store, ShellViewModel shell)
++    {
++        var monitors = manager.Monitors.ToDictionary(monitor => monitor.HostId);
++        using var process = Process.GetCurrentProcess();
++        var start = new DateTimeOffset(process.StartTime.ToUniversalTime());
++        DrainGridMilestone? firstNonempty = null;
++        DrainGridMilestone? fullFleet = null;
++        // Subscribe after the shell and its VMs, so each sample sees a completed reconcile.
++        void ObserveGrid(object? sender, EventArgs args)
++        {
++            int rows = shell.Tasks.Rows.Count;
++            if (rows == 0) return;
++            var milestone = new DrainGridMilestone(rows, (DateTimeOffset.UtcNow - start).TotalMilliseconds);
++            if (firstNonempty is null) Volatile.Write(ref firstNonempty, milestone);
++            if (!store.Hosts.All(e => e.Snapshot is not null && e.Status.State == HostConnectionState.Connected)) return;
++            if (rows != store.Hosts.Sum(entry => entry.Snapshot!.Tasks.Count)) return;
++            Volatile.Write(ref fullFleet, milestone);
++            store.Changed -= ObserveGrid;
++        }
++        store.Changed += ObserveGrid;
++        var barrier = new DrainBarrier(monitors.Keys);
++        _barrier = barrier;
++        foreach (var monitor in monitors.Values)
++            DrainInstrumentation.ObservePollBoundary(monitor, () => barrier.ParkAsync(monitor.HostId));
++        _ = Task.Run(async () =>
++        {
++            var phases = new List<Phase>();
++            async Task RecordAsync(string name, DrainCheckpoint checkpoint)
++            {
++                phases.Add(new(name, checkpoint, monitors.Count - barrier.RemainingHosts,
++                    Volatile.Read(ref firstNonempty), Volatile.Read(ref fullFleet)));
++                var progress = new { ProcessId = Environment.ProcessId, ProcessStartUtc = start, Phases = phases };
++                await WriteAtomicAsync("drain-progress.json", JsonSerializer.Serialize(progress, JsonOptions));
++            }
++
++            string stage = "waiting for stop request";
++            try
++            {
++                while (!File.Exists(Path.Combine(directory, "drain.request"))) await Task.Delay(100);
++                var requested = Checkpoint();
++                barrier.Request();
++                stage = "waiting for all producers to park";
++                await RecordAsync("stop-requested", requested);
++                await barrier.AllParked.WaitAsync(TimeSpan.FromSeconds(DrainResult.ProducerTimeoutSeconds));
++                var parked = Checkpoint();
++                stage = "waiting for UI fence";
++                await RecordAsync("all-producers-parked", parked);
++                var fence = new TaskCompletionSource<(DrainProof, DrainCheckpoint)>(TaskCreationOptions.RunContinuationsAsynchronously);
++                // Every producer is parked after its synchronous publish callbacks returned.
++                // Same priority as HostStore.Post, behind every previously posted flush.
++                _ui.Post(() =>
++                {
++                    try
++                    {
++                        var entries = store.Hosts;
++                        var proof = new DrainProof(Environment.ProcessId, monitors.Count, entries.Count,
++                            entries.Count(e => e.Status.State == HostConnectionState.Connected),
++                            entries.Count(e => e.Snapshot is not null && ReferenceEquals(e.Snapshot, monitors[e.Config.Id].Snapshot)),
++                            entries.Sum(e => e.Snapshot?.Tasks.Count ?? 0), shell.Tasks.Rows.Count);
++                        fence.SetResult((proof, Checkpoint()));
++                    }
++                    catch (Exception ex) { fence.SetException(ex); }
++                });
++                var (proof, drained) = await fence.Task.WaitAsync(TimeSpan.FromSeconds(DrainResult.UiFenceTimeoutSeconds));
++                stage = "observing quiet window";
++                await RecordAsync("ui-fence-completed", drained);
++                var quietUntil = drained.Elapsed + TimeSpan.FromSeconds(DrainResult.QuietSeconds);
++                while (quietUntil - _elapsed.Elapsed is var remaining && remaining > TimeSpan.Zero)
++                    await Task.Delay(remaining + TimeSpan.FromMilliseconds(1));
++                var quietEnd = Checkpoint();
++                stage = "saving final result";
++                await RecordAsync("quiet-window-completed", quietEnd);
++                var result = new DrainResult(proof,
++                    firstNonempty ?? throw new InvalidDataException("No nonempty Tasks reconcile observed."),
++                    fullFleet ?? throw new InvalidDataException("No full-fleet Tasks reconcile observed."),
++                    requested, parked, drained, quietEnd);
++                await WriteAtomicAsync("drain-result.json", JsonSerializer.Serialize(result, JsonOptions));
++            }
++            catch (Exception ex)
++            {
++                var failed = Checkpoint();
++                try { await RecordAsync($"failed: {stage}", failed); }
++                finally
++                {
++                    await WriteAtomicAsync("drain-error.txt", $"{stage}; parked {monitors.Count - barrier.RemainingHosts}/{monitors.Count}; "
++                        + $"posts {failed.Posts}, completed {failed.Completed}{Environment.NewLine}{ex}");
++                }
++            }
++        });
++    }
++
++    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
++
++    private async Task WriteAtomicAsync(string name, string contents)
++    {
++        string path = Path.Combine(directory, name);
++        await File.WriteAllTextAsync(path + ".tmp", contents);
++        File.Move(path + ".tmp", path, overwrite: true);
++    }
++
++    private DrainCheckpoint Checkpoint()
++    {
++        long completed;
++        long posts;
++        do
++        {
++            completed = Interlocked.Read(ref _completed);
++            posts = Interlocked.Read(ref _posts);
++        } while (completed != Interlocked.Read(ref _completed));
++        return new(DateTimeOffset.UtcNow, _elapsed.Elapsed, GC.GetTotalMemory(false), GC.CollectionCount(2), posts, completed);
++    }
++}
+diff --git a/src/Lattice.App/Lattice.App.csproj b/src/Lattice.App/Lattice.App.csproj
+index 3ba7d38..1224eae 100644
+--- a/src/Lattice.App/Lattice.App.csproj
++++ b/src/Lattice.App/Lattice.App.csproj
+@@ -129,6 +129,7 @@
+     <ProjectReference Include="../Lattice.Boinc.GuiRpc/Lattice.Boinc.GuiRpc.csproj" />
+   </ItemGroup>
+   <ItemGroup>
++    <Compile Include="../../tools/Lattice.PerfHarness/DrainProtocol.cs" Link="Diagnostics/DrainProtocol.cs" />
+     <InternalsVisibleTo Include="Lattice.App.Tests" />
+     <InternalsVisibleTo Include="Lattice.VisualTests" />
+     <InternalsVisibleTo Include="Lattice.FontReadout" />
+diff --git a/src/Lattice.Core/DrainInstrumentation.cs b/src/Lattice.Core/DrainInstrumentation.cs
+new file mode 100644
+index 0000000..7adb29c
+--- /dev/null
++++ b/src/Lattice.Core/DrainInstrumentation.cs
+@@ -0,0 +1,10 @@
++namespace Lattice.Core;
++
++/// <summary>Measurement-only access to the existing monitor interleaving probe.</summary>
++public static class DrainInstrumentation
++{
++    /// <summary>Before starting the monitor, install an observer for the end of each successful poll.</summary>
++    public static void ObservePollBoundary(HostMonitor monitor, Func<Task> observer) =>
++        monitor.InterleaveProbe = point => point == InterleavePoints.PollBeforeWait
++            ? observer() : Task.CompletedTask;
++}

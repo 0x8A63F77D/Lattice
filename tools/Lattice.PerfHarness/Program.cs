@@ -4,7 +4,7 @@ using Lattice.PerfHarness;
 
 if (args.Length < 5)
 {
-    Console.Error.WriteLine("Usage: Lattice.PerfHarness <published-apphost> <0|1|10|30> <200|500|1000|2250|4500|9000|small|busy|all> <screening|full|scaling> <empty-output-directory> [start-port=39300] [messages-per-second=2] [--hosts 0,1,10,30 (scaling only)]");
+    Console.Error.WriteLine("Usage: Lattice.PerfHarness <published-apphost> <0|1|10|30> <200|500|1000|2250|4500|9000|small|busy|all> <screening|full|scaling|drain> <empty-output-directory> [start-port=39300] [messages-per-second=2] [--hosts 0,1,10,30 (scaling only)]");
     return 1;
 }
 using var stop = new CancellationTokenSource();
@@ -21,7 +21,8 @@ try
     double rate = positionalEnd > 6 ? double.Parse(args[6], CultureInfo.InvariantCulture) : 2;
     if (!(args[3] == "scaling" && args[2] == "all")) _ = Workload.TaskCount(args[2]);
     if (hosts is not (0 or 1 or 10 or 30)
-        || args[3] is not ("screening" or "full" or "scaling") || startPort < 1 || startPort + hostCounts.Max() > 65536
+        || args[3] is not ("screening" or "full" or "scaling" or "drain")
+        || (args[3] == "drain" && hosts == 0) || startPort < 1 || startPort + hostCounts.Max() > 65536
         || !double.IsFinite(rate) || rate < 0)
         throw new ArgumentException("Invalid host count, load, mode, port range or message rate.");
     string executable = Path.GetFullPath(args[0]);
