@@ -31,6 +31,21 @@ public sealed class HostStore : IDisposable
     private readonly List<HostEntry> _hosts = [];
     private bool _disposed;
 
+    // #247: ordered pending UI work. Manager events arrive on background threads
+    // and are queued here under _pendingGate; ONE flush closure is posted whenever
+    // the queue goes empty -> non-empty, so dispatcher depth is O(1) however far
+    // production outpaces the UI thread. Invariants: at most one pending snapshot
+    // per host (a newer one replaces the older and moves to the tail, so status
+    // order is preserved); message batches and statuses are never dropped or
+    // reordered; Changed is raised once per flush.
+    private readonly object _pendingGate = new();
+    private readonly List<PendingItem> _pending = [];
+
+    private abstract record PendingItem(Guid HostId);
+    private sealed record PendingStatus(ConnectionStatus Status) : PendingItem(Status.HostId);
+    private sealed record PendingSnapshot(HostSnapshot Snapshot) : PendingItem(Snapshot.HostId);
+    private sealed record PendingMessages(MessagesAddedEventArgs Args) : PendingItem(Args.HostId);
+
     public HostStore(HostRegistry registry, HostMonitorManager manager, IUiDispatcher dispatcher)
     {
         _registry = registry;
@@ -45,6 +60,14 @@ public sealed class HostStore : IDisposable
     }
 
     public IReadOnlyList<HostEntry> Hosts => _hosts;
+
+    /// <summary>Test seam (InternalsVisibleTo): queued-but-unapplied items, the memory
+    /// bound #247 is about. Flush order/coalescing are invisible through final state,
+    /// so the bound itself must be observable.</summary>
+    internal int PendingCount { get { lock (_pendingGate) return _pending.Count; } }
+
+    /// <summary>Test seam: queued snapshots (each retains a whole HostSnapshot).</summary>
+    internal int PendingSnapshotCount { get { lock (_pendingGate) return _pending.Count(p => p is PendingSnapshot); } }
 
     /// <summary>The monitor manager behind this store — exposed so ShellViewModel can
     /// construct <see cref="HostControlService"/> over the SAME manager instance
@@ -80,6 +103,7 @@ public sealed class HostStore : IDisposable
         // Runs on the UI thread, as do the queued Post closures below — the
         // flag is therefore a deterministic guard, not a racy one.
         _disposed = true;
+        lock (_pendingGate) _pending.Clear();
         _registry.Changed -= OnRegistryChanged;
         _manager.StatusChanged -= OnStatusChanged;
         _manager.SnapshotUpdated -= OnSnapshotUpdated;
@@ -103,6 +127,7 @@ public sealed class HostStore : IDisposable
                 break;
             case RegistryChangeKind.HostRemoved:
                 _hosts.RemoveAll(h => h.Config.Id == e.Host!.Id);
+                lock (_pendingGate) _pending.RemoveAll(p => p.HostId == e.Host!.Id);
                 break;
             case RegistryChangeKind.HostUpdated:
                 if (Find(e.Host!.Id) is { } updated)
@@ -119,36 +144,63 @@ public sealed class HostStore : IDisposable
     }
 
     private void OnStatusChanged(object? sender, ConnectionStatus status) =>
-        _dispatcher.Post(() =>
-        {
-            if (_disposed) return;
-            if (Find(status.HostId) is { } entry)
-            {
-                entry.Status = status;
-                Changed?.Invoke(this, EventArgs.Empty);
-            }
-        });
+        Enqueue(new PendingStatus(status), replaceSnapshot: false);
 
     private void OnSnapshotUpdated(object? sender, HostSnapshot snapshot) =>
-        _dispatcher.Post(() =>
-        {
-            if (_disposed) return;
-            if (Find(snapshot.HostId) is { } entry)
-            {
-                entry.Snapshot = snapshot;
-                Changed?.Invoke(this, EventArgs.Empty);
-            }
-        });
+        Enqueue(new PendingSnapshot(snapshot), replaceSnapshot: true);
 
     private void OnMessagesAdded(object? sender, MessagesAddedEventArgs e) =>
-        _dispatcher.Post(() =>
+        Enqueue(new PendingMessages(e), replaceSnapshot: false);
+
+    private void Enqueue(PendingItem item, bool replaceSnapshot)
+    {
+        bool schedule;
+        lock (_pendingGate)
         {
-            if (_disposed) return;
-            // Same guard as the status/snapshot paths: a batch can be queued
-            // behind the host's removal (or arrive while the removed monitor is
-            // still disposing) — forwarding it would resurrect a deleted host's
-            // rows after the prune already ran (Codex P2, round 2).
-            if (Find(e.HostId) is null) return;
-            MessagesReceived?.Invoke(this, e);
-        });
+            // Decide BEFORE the replacement: removing the older snapshot can empty
+            // the list, but a flush is already posted for it.
+            schedule = _pending.Count == 0;
+            if (replaceSnapshot)
+                _pending.RemoveAll(p => p is PendingSnapshot && p.HostId == item.HostId);
+            _pending.Add(item);
+        }
+        if (schedule) _dispatcher.Post(Flush);
+    }
+
+    /// <summary>UI thread: applies the whole pending queue in arrival order, then
+    /// raises Changed once if any status/snapshot landed.</summary>
+    private void Flush()
+    {
+        PendingItem[] batch;
+        lock (_pendingGate)
+        {
+            batch = [.. _pending];
+            _pending.Clear();
+        }
+        if (_disposed) return;
+
+        var changed = false;
+        foreach (PendingItem item in batch)
+        {
+            if (_disposed) return;   // a MessagesReceived handler may dispose the store
+            // Same guard for every kind: an item can be queued behind the host's
+            // removal (Codex P2, round 2 — forwarding would resurrect rows).
+            if (Find(item.HostId) is not { } entry) continue;
+            switch (item)
+            {
+                case PendingStatus s:
+                    entry.Status = s.Status;
+                    changed = true;
+                    break;
+                case PendingSnapshot s:
+                    entry.Snapshot = s.Snapshot;
+                    changed = true;
+                    break;
+                case PendingMessages m:
+                    MessagesReceived?.Invoke(this, m.Args);
+                    break;
+            }
+        }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+    }
 }
