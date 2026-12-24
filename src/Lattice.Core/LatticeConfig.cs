@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Lattice.Core;
 
@@ -22,12 +23,6 @@ public sealed record LatticeConfig(
     /// <summary>The polling intervals the Settings UI offers (seconds).</summary>
     public static readonly IReadOnlyList<int> AllowedPollingIntervals = [2, 5, 10, 30, 60];
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-    };
-
     /// <summary>Per-user config path: &lt;ApplicationData&gt;/Lattice/config.json.</summary>
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Lattice", "config.json");
@@ -48,7 +43,7 @@ public sealed record LatticeConfig(
         if (!File.Exists(path))
             return Default;
         using FileStream stream = File.OpenRead(path);
-        LatticeConfig config = JsonSerializer.Deserialize<LatticeConfig>(stream, JsonOptions)
+        LatticeConfig config = JsonSerializer.Deserialize(stream, LatticeConfigJsonContext.Default.LatticeConfig)
             ?? throw new JsonException($"Config file deserialized to null: {path}");
 
         int interval = AllowedPollingIntervals.Contains(config.PollingIntervalSeconds)
@@ -88,7 +83,12 @@ public sealed record LatticeConfig(
                 Access = FileAccess.Write,
                 UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
             }))
-            JsonSerializer.Serialize(stream, this, JsonOptions);
+            JsonSerializer.Serialize(stream, this, LatticeConfigJsonContext.Default.LatticeConfig);
         File.Move(tmp, path, overwrite: true);
     }
 }
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true,
+    GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(LatticeConfig))]
+internal partial class LatticeConfigJsonContext : JsonSerializerContext;

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Lattice.App.Infrastructure;
 using Xunit;
 
@@ -14,6 +15,45 @@ public class UiStateStoreTests
         var dir = Path.Combine(Path.GetTempPath(), $"lattice-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return dir;
+    }
+
+    [Fact]
+    public void Legacy_enum_names_are_read_case_insensitively_and_written_with_declared_spelling()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "ui-state.json");
+        File.WriteAllText(path, """{"railGrouping":"grouped","theme":"dark","language":"chinese"}""");
+        try
+        {
+            var store = new UiStateStore(path);
+            Assert.True(store.Save(store.Load()));
+            using var saved = JsonDocument.Parse(File.ReadAllText(path));
+            Assert.Equal("Grouped", saved.RootElement.GetProperty("railGrouping").GetString());
+            Assert.Equal("Dark", saved.RootElement.GetProperty("theme").GetString());
+            Assert.Equal("Chinese", saved.RootElement.GetProperty("language").GetString());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Numeric_language_token_rejects_the_whole_state_even_for_a_named_value()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "ui-state.json");
+        File.WriteAllText(path, """{"compactDensity":true,"language":1}""");
+        try
+        {
+            var state = new UiStateStore(path).Load();
+            Assert.False(state.CompactDensity);
+            Assert.Equal(AppLanguage.System, state.Language);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Lattice.Core;
 
 namespace Lattice.App.Infrastructure;
@@ -22,7 +23,7 @@ public enum AppLanguage { System, English, Chinese }
 /// </summary>
 public sealed class UiStateStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly UiStateJsonContext JsonContext = new(new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -33,8 +34,13 @@ public sealed class UiStateStore
         // ShellViewModel.MapOverride / ThemePreference.Apply / ThemeLabelConverter /
         // LanguageCulture.Resolve / LanguageLabelConverter and throw
         // SwitchExpressionException at startup (Codex P2).
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
-    };
+        Converters =
+        {
+            new JsonStringEnumConverter<RailGroupingMode>(namingPolicy: null, allowIntegerValues: false),
+            new JsonStringEnumConverter<AppTheme>(namingPolicy: null, allowIntegerValues: false),
+            new JsonStringEnumConverter<AppLanguage>(namingPolicy: null, allowIntegerValues: false),
+        },
+    });
 
     public string Path { get; }
 
@@ -60,7 +66,7 @@ public sealed class UiStateStore
                 return UiState.Default;
 
             using FileStream stream = File.OpenRead(Path);
-            UiState state = JsonSerializer.Deserialize<UiState>(stream, JsonOptions)
+            UiState state = JsonSerializer.Deserialize(stream, JsonContext.UiState)
                 ?? throw new JsonException($"State file deserialized to null: {Path}");
             // Normalize: syntactically valid JSON may carry null dicts (hand-edited or
             // older-version file) — same pattern as LatticeConfig.Load for Hosts.
@@ -120,7 +126,7 @@ public sealed class UiStateStore
                     Access = FileAccess.Write,
                     UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
                 }))
-                JsonSerializer.Serialize(stream, state, JsonOptions);
+                JsonSerializer.Serialize(stream, state, JsonContext.UiState);
             File.Move(tmp, Path, overwrite: true);
             return true;
         }
@@ -167,3 +173,7 @@ public sealed record UiState(
     /// singleton would leak load-mutate edits into later default loads.</summary>
     public static UiState Default => new(false, [], []);
 }
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(UiState))]
+internal partial class UiStateJsonContext : JsonSerializerContext;
