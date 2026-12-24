@@ -1,0 +1,79 @@
+[
+  {
+    "package": "microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.dotnet.ilcompiler/10.0.15/microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 95007,
+    "sha256": "18f4dfce0a64fdb6cfa248ca46d00f45798c324090a63bc4ea7f0ae712cc8cf6",
+    "archive_entries": 21,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  },
+  {
+    "package": "runtime.win-x64.microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/runtime.win-x64.microsoft.dotnet.ilcompiler/10.0.15/runtime.win-x64.microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 11915258,
+    "sha256": "bd00ed65980895f3503c7f21cd9aaa9d8412e195860a34800001fec2a7d25b04",
+    "archive_entries": 14,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  },
+  {
+    "package": "runtime.win-arm64.microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/runtime.win-arm64.microsoft.dotnet.ilcompiler/10.0.15/runtime.win-arm64.microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 11172960,
+    "sha256": "08b79bcf03c658c9eeead6c63b2b07c1f0ebc6b38f0720f728214f8c36fc9b45",
+    "archive_entries": 14,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  },
+  {
+    "package": "runtime.linux-x64.microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/runtime.linux-x64.microsoft.dotnet.ilcompiler/10.0.15/runtime.linux-x64.microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 13866549,
+    "sha256": "f6ebba312988b43aae8755fd4d85cda9e11fac5e92bca9e08cf0dd2b9236f505",
+    "archive_entries": 179,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  },
+  {
+    "package": "runtime.linux-arm64.microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/runtime.linux-arm64.microsoft.dotnet.ilcompiler/10.0.15/runtime.linux-arm64.microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 13175050,
+    "sha256": "3dff9a99a354781eae7cc71511841f10fb4bfdde993f257a834695bd18d13ec5",
+    "archive_entries": 179,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  },
+  {
+    "package": "runtime.osx-x64.microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/runtime.osx-x64.microsoft.dotnet.ilcompiler/10.0.15/runtime.osx-x64.microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 13646486,
+    "sha256": "caa6da5cbb9307dead32efb061712fea27454d7f6f35fb7bc2f6bf20c7c88f6c",
+    "archive_entries": 14,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  },
+  {
+    "package": "runtime.osx-arm64.microsoft.dotnet.ilcompiler",
+    "version": "10.0.15",
+    "url": "https://api.nuget.org/v3-flatcontainer/runtime.osx-arm64.microsoft.dotnet.ilcompiler/10.0.15/runtime.osx-arm64.microsoft.dotnet.ilcompiler.10.0.15.nupkg",
+    "bytes": 12379447,
+    "sha256": "50cb264d6738dd7029465a557fc3f3e2c830cd0bc56e7b87a94caac179f63294",
+    "archive_entries": 14,
+    "mibc_count": 0,
+    "mibc_files": [],
+    "mibc_directory_entries": []
+  }
+]

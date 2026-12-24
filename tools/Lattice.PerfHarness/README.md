@@ -5,6 +5,11 @@ ReadyToRun, change GC settings, or optimize polling. Run the commands from the r
 root using .NET 10. Diagnostic tool versions are pinned in `.config/dotnet-tools.json`;
 the existing Stryker entry is preserved.
 
+The opt-in [#240 publishing setup experiment](../../docs/performance/dotnet10-setups.md)
+adds a `setups` subcommand and a `setups` workflow input. It compares isolated
+experimental publishes without changing release defaults; leave that input empty
+for the phase 0 protocol below.
+
 ```sh
 dotnet tool restore
 dotnet build Lattice.sln -c Release -warnaserror
