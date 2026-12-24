@@ -135,6 +135,13 @@ PIDs, start/end timestamps and protocol strings in `result.json` (schema 2):
   managed execution. Reported startup times use event timestamps minus the OS process
   start time. Diagnostic startup suspension/attachment is included, so these numbers
   must be compared using the same tool versions and launch protocol.
+  The pinned collector terminates its launched child during normal cleanup. On
+  Windows, the harness narrows each snapshot by executable name before checking
+  full path and OS creation time while the child is alive. A leaf alias with a
+  different resolved name requires the full scan. After observing collector exit,
+  the harness checks once for a surviving child. If it cannot verify the live
+  identity, it records the collector exit code and excludes the run. A first-frame
+  event establishes rendering. Startup latency also requires the OS creation time.
   The collector's stopping-event option stops at `StartupSettled`, emitted after
   both individual milestones, or `ShellFirstFrame` for zero hosts. Tasks may populate
   before the shell callback; stopping at Tasks alone can lose the shell event.

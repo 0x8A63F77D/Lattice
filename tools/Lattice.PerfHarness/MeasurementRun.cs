@@ -89,7 +89,8 @@ internal static class MeasurementRun
                     flush.CancelAfter(TimeSpan.FromSeconds(75));
                     await trace.WaitAsync(flush.Token);
                 }
-                if (trace.Process.ExitCode != 0) throw new IOException("Startup trace failed; see startup-trace logs.");
+                if (trace.Process.ExitCode != 0)
+                    throw new IOException($"Startup trace failed with exit code {trace.Process.ExitCode}. See startup-trace logs.");
                 StartupMeasurements startup = StartupTrace.Read(tracePath, startupPid, startupStart, options.Hosts);
                 await StopAppAsync(app);
                 app = null;
@@ -263,28 +264,55 @@ internal static class MeasurementRun
         throw new TimeoutException("FakeDaemon did not report readiness.");
     }
 
+    internal static string? WindowsDiscoveryName(string executable, string? resolved)
+    {
+        string name = Path.GetFileNameWithoutExtension(executable);
+        // If a leaf alias and its target have different names, keep the path-based full scan.
+        return string.Equals(name, Path.GetFileNameWithoutExtension(resolved), StringComparison.OrdinalIgnoreCase) ? name : null;
+    }
+
+    internal static Process? FindTraceTarget(Func<Process?> findLiveTarget, Func<int?> collectorExitCode)
+    {
+        Process? target = findLiveTarget();
+        if (target is not null || collectorExitCode() is not int code) return target;
+        // A surviving child can appear between the snapshot and observation of a collector failure.
+        return findLiveTarget() ?? throw new IOException($"Startup collector exit code {code}. Could not verify the live apphost's path and OS creation time. See startup.nettrace (if present) and startup-trace logs.");
+    }
+
     private static async Task<Process> FindLaunchedAppAsync(string executable, Process trace, CancellationToken ct)
     {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+        var elapsed = Stopwatch.StartNew();
         DateTime started = trace.StartTime.ToUniversalTime();
-        while (DateTime.UtcNow < deadline)
+        // Scanning every process's modules can outlast the first frame on Windows. A
+        // name match only narrows this snapshot. IsCandidate still checks path and age.
+        string? name = OperatingSystem.IsWindows()
+            ? WindowsDiscoveryName(executable, ProcessIdentityPolicy.NormalizePath(executable)) : null;
+        Process? FindLiveTarget()
         {
-            foreach (Process candidate in Process.GetProcesses())
+            Process[] candidates = name is null ? Process.GetProcesses() : Process.GetProcessesByName(name);
+            Process? match = null;
+            try
             {
-                try
-                {
-                    if (!candidate.HasExited && LaunchedProcesses.IsCandidate(
-                        () => (candidate.MainModule?.FileName, candidate.StartTime.ToUniversalTime()),
-                        executable, started, message => Console.Error.WriteLine($"PID {candidate.Id}: {message}")))
-                        return candidate;
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                candidate.Dispose();
+                match = candidates.FirstOrDefault(p => LaunchedProcesses.IsCandidate(
+                    () => p.HasExited ? (null, default) : (p.MainModule?.FileName, p.StartTime.ToUniversalTime()),
+                    executable, started, message => Console.Error.WriteLine($"PID {p.Id}: {message}")));
+                return match;
             }
-            if (trace.HasExited) throw new IOException("dotnet-trace exited before Lattice appeared; see trace logs.");
+            finally
+            {
+                foreach (var candidate in candidates)
+                    if (candidate != match) candidate.Dispose();
+            }
+        }
+
+        while (elapsed.Elapsed < TimeSpan.FromSeconds(60))
+        {
+            ct.ThrowIfCancellationRequested();
+            Process? app = FindTraceTarget(FindLiveTarget, () => trace.HasExited ? trace.ExitCode : null);
+            if (app is not null) return app;
             await Task.Delay(20, ct);
         }
-        throw new TimeoutException("Published executable did not appear as a process. Supply the native Lattice apphost, not a launcher script.");
+        throw new TimeoutException("Startup discovery could not verify the apphost path and OS creation time within 60 seconds.");
     }
 
     private static void RefuseExistingLattice(string executable)
