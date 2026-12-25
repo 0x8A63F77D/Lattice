@@ -6,7 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.6" />
     <!-- The localization gate's dead-key inventory asks "does any CODE reference this
          resource?". Review rounds showed text scanning cannot answer that: comments and
          string literals naming a resource both read as references. Roslyn's parser

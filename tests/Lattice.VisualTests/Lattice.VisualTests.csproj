@@ -25,13 +25,13 @@
          notes / TolerantPngComparer). The rest of the #81 stack is unchanged. -->
     <PackageReference Include="Verify.XunitV3" Version="31.28.0" />
     <!-- Real renderer: headless Skia produces pixels; base Avalonia.Headless does not. -->
-    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.6" />
     <!-- Avalonia.Skia also brings SkiaSharp, which TolerantPngComparer's gate metrics
          (GateMetrics / PngRaster) decode and encode PNGs with — see #222. -->
-    <PackageReference Include="Avalonia.Skia" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.6" />
     <!-- Embedded font for the render path so captures do not depend on the macOS
          system font stack (mirrors Avalonia's own render tests). App ships unchanged. -->
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
     <PackageReference Include="xunit.v3.core" Version="3.2.2" />
